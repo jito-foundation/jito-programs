@@ -323,6 +323,38 @@ pub mod jito_tip_distribution {
         Ok(())
     }
 
+    /// Initialize a [`ValidatorPayoutConfig`] with caller-supplied values. Only the vote
+    /// account's authorized withdrawer may invoke this
+    pub fn initialize_validator_payout_config_with_withdrawer(
+        ctx: Context<InitializeValidatorPayoutConfigWithWithdrawer>,
+        merkle_root_upload_authority: Pubkey,
+        validator_commission_bps: u16,
+    ) -> Result<()> {
+        if validator_commission_bps > ctx.accounts.config.max_validator_commission_bps {
+            return Err(MaxValidatorCommissionFeeBpsExceeded.into());
+        }
+
+        let vote_account = &ctx.accounts.validator_vote_account;
+        let authorized_withdrawer = VoteState::deserialize_authorized_withdrawer(vote_account)?;
+        if authorized_withdrawer.ne(ctx.accounts.authorized_withdrawer.key) {
+            return Err(Unauthorized.into());
+        }
+
+        let payout_config = &mut ctx.accounts.validator_payout_config;
+        payout_config.validator_vote_account = vote_account.key();
+        payout_config.merkle_root_upload_authority = merkle_root_upload_authority;
+        payout_config.validator_commission_bps = validator_commission_bps;
+        payout_config.bump = ctx.bumps.validator_payout_config;
+        payout_config.validate()?;
+
+        emit!(ValidatorPayoutConfigInitializedEvent {
+            validator_payout_config: payout_config.key(),
+            validator_vote_account: payout_config.validator_vote_account,
+        });
+
+        Ok(())
+    }
+
     /// Update an existing [`ValidatorPayoutConfig`]. Only the vote account's authorized
     /// withdrawer may invoke this
     pub fn update_validator_payout_config(
@@ -705,6 +737,34 @@ pub struct InitializeValidatorPayoutConfig<'info> {
 
     #[account(mut)]
     pub payer: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct InitializeValidatorPayoutConfigWithWithdrawer<'info> {
+    #[account(seeds = [Config::SEED], bump)]
+    pub config: Account<'info, Config>,
+
+    #[account(
+        init,
+        seeds = [
+            ValidatorPayoutConfig::SEED,
+            validator_vote_account.key().as_ref(),
+        ],
+        bump,
+        payer = authorized_withdrawer,
+        space = ValidatorPayoutConfig::SIZE,
+        rent_exempt = enforce
+    )]
+    pub validator_payout_config: Account<'info, ValidatorPayoutConfig>,
+
+    /// CHECK: Safe because we check the vote program is the owner before deserialization.
+    pub validator_vote_account: AccountInfo<'info>,
+
+    /// Must be the vote account's authorized withdrawer.
+    #[account(mut)]
+    pub authorized_withdrawer: Signer<'info>,
 
     pub system_program: Program<'info, System>,
 }
