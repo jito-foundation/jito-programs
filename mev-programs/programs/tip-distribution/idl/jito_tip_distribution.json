@@ -462,6 +462,56 @@
       ]
     },
     {
+      "name": "update_validator_payout_config",
+      "docs": [
+        "Update an existing [ValidatorPayoutConfig]. Only the vote account's authorized",
+        "withdrawer may invoke this.",
+        "",
+        "The withdrawer is the validator's cold key: it is already required to change the node",
+        "identity or the authorized voter, so a compromised hot key cannot reach it. Creation is",
+        "permissionless because it copies existing values, but changing them is not."
+      ],
+      "discriminator": [
+        166,
+        217,
+        233,
+        219,
+        127,
+        170,
+        124,
+        119
+      ],
+      "accounts": [
+        {
+          "name": "config"
+        },
+        {
+          "name": "validator_payout_config",
+          "writable": true
+        },
+        {
+          "name": "validator_vote_account"
+        },
+        {
+          "name": "authorized_withdrawer",
+          "docs": [
+            "Must be the vote account's authorized withdrawer."
+          ],
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "merkle_root_upload_authority",
+          "type": "pubkey"
+        },
+        {
+          "name": "validator_commission_bps",
+          "type": "u16"
+        }
+      ]
+    },
+    {
       "name": "upload_merkle_root",
       "docs": [
         "Uploads a merkle root to the provided [TipDistributionAccount].",
@@ -698,6 +748,19 @@
         63,
         9,
         114
+      ]
+    },
+    {
+      "name": "ValidatorPayoutConfigUpdatedEvent",
+      "discriminator": [
+        205,
+        30,
+        106,
+        157,
+        69,
+        159,
+        5,
+        207
       ]
     }
   ],
@@ -1260,6 +1323,30 @@
           {
             "name": "validator_vote_account",
             "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ValidatorPayoutConfigUpdatedEvent",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "validator_payout_config",
+            "type": "pubkey"
+          },
+          {
+            "name": "validator_vote_account",
+            "type": "pubkey"
+          },
+          {
+            "name": "merkle_root_upload_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "validator_commission_bps",
+            "type": "u16"
           }
         ]
       }

@@ -22,6 +22,20 @@ impl VoteState {
         deserialize::<Pubkey>(&data[4..36]).map_err(|_| AccountDidNotDeserialize.into())
     }
 
+    /// Returns the vote account's authorized withdrawer.
+    /// Errors for an uninitialized account, which has no withdrawer to read.
+    pub fn deserialize_authorized_withdrawer(account_info: &AccountInfo) -> Result<Pubkey> {
+        Self::deserialize_node_pubkey(account_info)?; // checks the vote program owns the account
+
+        match deserialize(&account_info.data.borrow()) {
+            Ok(VoteStateVersions::V1_14_11(header) | VoteStateVersions::V3(header)) => {
+                Ok(header.authorized_withdrawer)
+            }
+            Ok(VoteStateVersions::V4(vote_state)) => Ok(vote_state.authorized_withdrawer),
+            _ => Err(AccountDidNotDeserialize.into()),
+        }
+    }
+
     /// Returns the vote account's authorized voters, keyed by the epoch each takes effect.
     /// Empty for versions before V4: the vote program rewrites an account as V4 whenever its
     /// identity or voter changes, so an account mid-rotation is always V4.
@@ -38,14 +52,22 @@ impl VoteState {
     }
 }
 
-/// solana-vote-interface's `VoteStateVersions`. Only V4 is read, and only up to
-/// `authorized_voters`; bincode ignores the remaining bytes.
+/// solana-vote-interface's `VoteStateVersions`. Each variant is truncated after the last field
+/// read from it; bincode ignores the remaining bytes.
 #[derive(Deserialize)]
 enum VoteStateVersions {
     Uninitialized,
-    V1_14_11,
-    V3,
+    V1_14_11(VoteStateHeader),
+    V3(VoteStateHeader),
     V4(VoteStateV4),
+}
+
+/// The leading fields shared by V1_14_11, V3 and V4.
+#[allow(dead_code)]
+#[derive(Deserialize)]
+struct VoteStateHeader {
+    node_pubkey: Pubkey,
+    authorized_withdrawer: Pubkey,
 }
 
 #[allow(dead_code)] // fields before `authorized_voters` are read only to skip them
@@ -104,5 +126,42 @@ mod tests {
         assert!(voters(&v3, &vote_program).unwrap().is_empty());
 
         assert!(voters(ROTATION, &Pubkey::new_unique()).is_err());
+    }
+
+    #[test]
+    fn test_deserialize_authorized_withdrawer() {
+        let vote_program = Pubkey::from(solana_sdk_ids::vote::id().to_bytes());
+        let withdrawer = |data: &[u8], owner: &Pubkey| {
+            let (key, mut lamports, mut data) = (Pubkey::new_unique(), 1, data.to_vec());
+            let account = AccountInfo::new(
+                &key,
+                false,
+                false,
+                &mut lamports,
+                &mut data,
+                owner,
+                false,
+                0,
+            );
+            VoteState::deserialize_authorized_withdrawer(&account)
+        };
+
+        let expected = Pubkey::from_str("CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8").unwrap();
+        assert_eq!(withdrawer(ROTATION, &vote_program).unwrap(), expected);
+
+        // V1_14_11 and V3 place the withdrawer at the same offset.
+        for tag in [1u32, 2] {
+            let mut data = ROTATION.to_vec();
+            data[..4].copy_from_slice(&tag.to_le_bytes());
+            assert_eq!(withdrawer(&data, &vote_program).unwrap(), expected);
+        }
+
+        // An uninitialized account has no withdrawer to read.
+        let mut uninitialized = ROTATION.to_vec();
+        uninitialized[..4].copy_from_slice(&0u32.to_le_bytes());
+        assert!(withdrawer(&uninitialized, &vote_program).is_err());
+
+        assert!(withdrawer(&ROTATION[..67], &vote_program).is_err());
+        assert!(withdrawer(ROTATION, &Pubkey::new_unique()).is_err());
     }
 }

@@ -73,20 +73,13 @@ pub mod jito_tip_distribution {
             return Err(MaxValidatorCommissionFeeBpsExceeded.into());
         }
 
-        let current_epoch = Clock::get()?.epoch;
-        let vote_account = &ctx.accounts.validator_vote_account;
-        let signer = ctx.accounts.signer.key;
-        if VoteState::deserialize_node_pubkey(vote_account)? != *signer {
-            // After an identity change the old identity stays in the leader schedule for up to
-            // two epochs. Accept it while it is this or the previous epoch's authorized voter.
-            let voters = VoteState::deserialize_authorized_voters(vote_account)?;
-            let voter_for = |epoch| voters.range(..=epoch).next_back().map(|(_, voter)| voter);
-            if voter_for(current_epoch) != Some(signer)
-                && voter_for(current_epoch.saturating_sub(1)) != Some(signer)
-            {
-                return Err(Unauthorized.into());
-            }
+        let validator_vote_account_node_pubkey =
+            VoteState::deserialize_node_pubkey(&ctx.accounts.validator_vote_account)?;
+        if validator_vote_account_node_pubkey != *ctx.accounts.signer.key {
+            return Err(Unauthorized.into());
         }
+
+        let current_epoch = Clock::get()?.epoch;
 
         let distribution_acc = &mut ctx.accounts.tip_distribution_account;
         distribution_acc.validator_vote_account = ctx.accounts.validator_vote_account.key();
@@ -323,6 +316,39 @@ pub mod jito_tip_distribution {
         emit!(ValidatorPayoutConfigInitializedEvent {
             validator_payout_config: payout_config.key(),
             validator_vote_account: payout_config.validator_vote_account,
+        });
+
+        Ok(())
+    }
+
+    /// Update an existing [`ValidatorPayoutConfig`]. Only the vote account's authorized
+    /// withdrawer may invoke this
+    pub fn update_validator_payout_config(
+        ctx: Context<UpdateValidatorPayoutConfig>,
+        merkle_root_upload_authority: Pubkey,
+        validator_commission_bps: u16,
+    ) -> Result<()> {
+        if validator_commission_bps > ctx.accounts.config.max_validator_commission_bps {
+            return Err(MaxValidatorCommissionFeeBpsExceeded.into());
+        }
+
+        let vote_account = &ctx.accounts.validator_vote_account;
+        if VoteState::deserialize_authorized_withdrawer(vote_account)?
+            != *ctx.accounts.authorized_withdrawer.key
+        {
+            return Err(Unauthorized.into());
+        }
+
+        let payout_config = &mut ctx.accounts.validator_payout_config;
+        payout_config.merkle_root_upload_authority = merkle_root_upload_authority;
+        payout_config.validator_commission_bps = validator_commission_bps;
+        payout_config.validate()?;
+
+        emit!(ValidatorPayoutConfigUpdatedEvent {
+            validator_payout_config: payout_config.key(),
+            validator_vote_account: payout_config.validator_vote_account,
+            merkle_root_upload_authority,
+            validator_commission_bps,
         });
 
         Ok(())
@@ -680,6 +706,29 @@ pub struct InitializeValidatorPayoutConfig<'info> {
 }
 
 #[derive(Accounts)]
+pub struct UpdateValidatorPayoutConfig<'info> {
+    #[account(seeds = [Config::SEED], bump)]
+    pub config: Account<'info, Config>,
+
+    #[account(
+        mut,
+        seeds = [
+            ValidatorPayoutConfig::SEED,
+            validator_vote_account.key().as_ref(),
+        ],
+        bump = validator_payout_config.bump,
+        rent_exempt = enforce,
+    )]
+    pub validator_payout_config: Account<'info, ValidatorPayoutConfig>,
+
+    /// CHECK: Safe because we check the vote program is the owner before deserialization.
+    pub validator_vote_account: AccountInfo<'info>,
+
+    /// Must be the vote account's authorized withdrawer.
+    pub authorized_withdrawer: Signer<'info>,
+}
+
+#[derive(Accounts)]
 pub struct InitializeMerkleRootUploadConfig<'info> {
     #[account(mut, rent_exempt = enforce)]
     pub config: Account<'info, Config>,
@@ -766,6 +815,14 @@ pub struct TipDistributionAccountInitializedEvent {
 pub struct ValidatorPayoutConfigInitializedEvent {
     pub validator_payout_config: Pubkey,
     pub validator_vote_account: Pubkey,
+}
+
+#[event]
+pub struct ValidatorPayoutConfigUpdatedEvent {
+    pub validator_payout_config: Pubkey,
+    pub validator_vote_account: Pubkey,
+    pub merkle_root_upload_authority: Pubkey,
+    pub validator_commission_bps: u16,
 }
 
 #[event]
