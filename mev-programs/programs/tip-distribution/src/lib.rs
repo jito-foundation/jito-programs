@@ -296,11 +296,6 @@ pub mod jito_tip_distribution {
     }
 
     /// Initialize a [ValidatorPayoutConfig] for the validator that owns `source_tip_distribution_account`.
-    ///
-    /// Permissionless: every stored value is copied from an existing [TipDistributionAccount],
-    /// which could only have been created by a signer the program already trusted, so the caller
-    /// chooses nothing. This lets the config account be created on a validator's behalf,
-    /// reaching the adoption needed before Phase 2 can require it.
     pub fn initialize_validator_payout_config(
         ctx: Context<InitializeValidatorPayoutConfig>,
     ) -> Result<()> {
@@ -333,9 +328,8 @@ pub mod jito_tip_distribution {
         }
 
         let vote_account = &ctx.accounts.validator_vote_account;
-        if VoteState::deserialize_authorized_withdrawer(vote_account)?
-            != *ctx.accounts.authorized_withdrawer.key
-        {
+        let authorized_withdrawer = VoteState::deserialize_authorized_withdrawer(vote_account)?;
+        if authorized_withdrawer.ne(ctx.accounts.authorized_withdrawer.key) {
             return Err(Unauthorized.into());
         }
 
