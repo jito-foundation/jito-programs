@@ -294,6 +294,13 @@
           ]
         },
         {
+          "name": "validator_payout_config",
+          "docs": [
+            "Supplies this account's payout terms. Seeded by the vote account, so another",
+            "validator's config cannot be substituted."
+          ]
+        },
+        {
           "name": "signer",
           "docs": [
             "The vote account's node identity, or its authorized voter for this or the previous epoch."
