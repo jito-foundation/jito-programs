@@ -3,7 +3,10 @@ use anchor_lang::{prelude::*, solana_program::clock::Clock};
 use solana_security_txt::security_txt;
 
 use crate::{
-    state::{ClaimStatus, Config, MerkleRoot, MerkleRootUploadConfig, TipDistributionAccount},
+    state::{
+        ClaimStatus, Config, MerkleRoot, MerkleRootUploadConfig, TipDistributionAccount,
+        ValidatorPayoutConfig,
+    },
     ErrorCode::Unauthorized,
 };
 
@@ -295,6 +298,32 @@ pub mod jito_tip_distribution {
         });
 
         tip_distribution_account.validate()?;
+
+        Ok(())
+    }
+
+    /// Initialize a [ValidatorPayoutConfig] for the validator that owns `source_tip_distribution_account`.
+    ///
+    /// Permissionless: every stored value is copied from an existing [TipDistributionAccount],
+    /// which could only have been created by a signer the program already trusted, so the caller
+    /// chooses nothing. This lets the config account be created on a validator's behalf,
+    /// reaching the adoption needed before Phase 2 can require it.
+    pub fn initialize_validator_payout_config(
+        ctx: Context<InitializeValidatorPayoutConfig>,
+    ) -> Result<()> {
+        let source = &ctx.accounts.source_tip_distribution_account;
+
+        let payout_config = &mut ctx.accounts.validator_payout_config;
+        payout_config.validator_vote_account = source.validator_vote_account;
+        payout_config.merkle_root_upload_authority = source.merkle_root_upload_authority;
+        payout_config.validator_commission_bps = source.validator_commission_bps;
+        payout_config.bump = ctx.bumps.validator_payout_config;
+        payout_config.validate()?;
+
+        emit!(ValidatorPayoutConfigInitializedEvent {
+            validator_payout_config: payout_config.key(),
+            validator_vote_account: payout_config.validator_vote_account,
+        });
 
         Ok(())
     }
@@ -617,6 +646,40 @@ impl UploadMerkleRoot<'_> {
 }
 
 #[derive(Accounts)]
+pub struct InitializeValidatorPayoutConfig<'info> {
+    #[account(seeds = [Config::SEED], bump)]
+    pub config: Account<'info, Config>,
+
+    #[account(
+        init,
+        seeds = [
+            ValidatorPayoutConfig::SEED,
+            source_tip_distribution_account.validator_vote_account.as_ref(),
+        ],
+        bump,
+        payer = payer,
+        space = ValidatorPayoutConfig::SIZE,
+        rent_exempt = enforce
+    )]
+    pub validator_payout_config: Account<'info, ValidatorPayoutConfig>,
+
+    #[account(
+        seeds = [
+            TipDistributionAccount::SEED,
+            source_tip_distribution_account.validator_vote_account.as_ref(),
+            source_tip_distribution_account.epoch_created_at.to_le_bytes().as_ref(),
+        ],
+        bump = source_tip_distribution_account.bump,
+    )]
+    pub source_tip_distribution_account: Account<'info, TipDistributionAccount>,
+
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
 pub struct InitializeMerkleRootUploadConfig<'info> {
     #[account(mut, rent_exempt = enforce)]
     pub config: Account<'info, Config>,
@@ -697,6 +760,12 @@ pub struct MigrateTdaMerkleRootUploadAuthority<'info> {
 #[event]
 pub struct TipDistributionAccountInitializedEvent {
     pub tip_distribution_account: Pubkey,
+}
+
+#[event]
+pub struct ValidatorPayoutConfigInitializedEvent {
+    pub validator_payout_config: Pubkey,
+    pub validator_vote_account: Pubkey,
 }
 
 #[event]

@@ -321,6 +321,48 @@
       ]
     },
     {
+      "name": "initialize_validator_payout_config",
+      "docs": [
+        "Initialize a [ValidatorPayoutConfig] for the validator that owns `source_tip_distribution_account`.",
+        "",
+        "Permissionless: every stored value is copied from an existing [TipDistributionAccount],",
+        "which could only have been created by a signer the program already trusted, so the caller",
+        "chooses nothing. This lets the config account be created on a validator's behalf,",
+        "reaching the adoption needed before Phase 2 can require it."
+      ],
+      "discriminator": [
+        2,
+        51,
+        255,
+        242,
+        167,
+        157,
+        27,
+        27
+      ],
+      "accounts": [
+        {
+          "name": "config"
+        },
+        {
+          "name": "validator_payout_config",
+          "writable": true
+        },
+        {
+          "name": "source_tip_distribution_account"
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "migrate_tda_merkle_root_upload_authority",
       "discriminator": [
         13,
@@ -525,6 +567,19 @@
         120,
         123
       ]
+    },
+    {
+      "name": "ValidatorPayoutConfig",
+      "discriminator": [
+        7,
+        178,
+        227,
+        16,
+        17,
+        143,
+        242,
+        22
+      ]
     }
   ],
   "events": [
@@ -630,6 +685,19 @@
         88,
         51,
         206
+      ]
+    },
+    {
+      "name": "ValidatorPayoutConfigInitializedEvent",
+      "discriminator": [
+        249,
+        36,
+        26,
+        190,
+        30,
+        63,
+        9,
+        114
       ]
     }
   ],
@@ -1137,6 +1205,61 @@
           {
             "name": "new_commission_bps",
             "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ValidatorPayoutConfig",
+      "docs": [
+        "Per-validator payout config, carried across epochs."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "validator_vote_account",
+            "docs": [
+              "The vote account this config applies to."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "merkle_root_upload_authority",
+            "docs": [
+              "Copied into [TipDistributionAccount::merkle_root_upload_authority]."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "validator_commission_bps",
+            "docs": [
+              "Copied into [TipDistributionAccount::validator_commission_bps]."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "The bump used to generate this account"
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ValidatorPayoutConfigInitializedEvent",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "validator_payout_config",
+            "type": "pubkey"
+          },
+          {
+            "name": "validator_vote_account",
+            "type": "pubkey"
           }
         ]
       }
