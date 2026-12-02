@@ -358,6 +358,56 @@
       "args": []
     },
     {
+      "name": "initialize_validator_payout_config_with_withdrawer",
+      "docs": [
+        "Initialize a [`ValidatorPayoutConfig`] with caller-supplied values. Only the vote",
+        "account's authorized withdrawer may invoke this"
+      ],
+      "discriminator": [
+        18,
+        203,
+        40,
+        68,
+        151,
+        110,
+        32,
+        152
+      ],
+      "accounts": [
+        {
+          "name": "config"
+        },
+        {
+          "name": "validator_payout_config",
+          "writable": true
+        },
+        {
+          "name": "validator_vote_account"
+        },
+        {
+          "name": "authorized_withdrawer",
+          "docs": [
+            "Must be the vote account's authorized withdrawer."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "merkle_root_upload_authority",
+          "type": "pubkey"
+        },
+        {
+          "name": "validator_commission_bps",
+          "type": "u16"
+        }
+      ]
+    },
+    {
       "name": "migrate_tda_merkle_root_upload_authority",
       "discriminator": [
         13,
