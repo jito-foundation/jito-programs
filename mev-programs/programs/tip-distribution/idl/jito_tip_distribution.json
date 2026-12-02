@@ -323,12 +323,7 @@
     {
       "name": "initialize_validator_payout_config",
       "docs": [
-        "Initialize a [ValidatorPayoutConfig] for the validator that owns `source_tip_distribution_account`.",
-        "",
-        "Permissionless: every stored value is copied from an existing [TipDistributionAccount],",
-        "which could only have been created by a signer the program already trusted, so the caller",
-        "chooses nothing. This lets the config account be created on a validator's behalf,",
-        "reaching the adoption needed before Phase 2 can require it."
+        "Initialize a [ValidatorPayoutConfig] for the validator that owns `source_tip_distribution_account`."
       ],
       "discriminator": [
         2,
@@ -464,12 +459,8 @@
     {
       "name": "update_validator_payout_config",
       "docs": [
-        "Update an existing [ValidatorPayoutConfig]. Only the vote account's authorized",
-        "withdrawer may invoke this.",
-        "",
-        "The withdrawer is the validator's cold key: it is already required to change the node",
-        "identity or the authorized voter, so a compromised hot key cannot reach it. Creation is",
-        "permissionless because it copies existing values, but changing them is not."
+        "Update an existing [`ValidatorPayoutConfig`]. Only the vote account's authorized",
+        "withdrawer may invoke this"
       ],
       "discriminator": [
         166,
@@ -844,6 +835,11 @@
       "code": 6015,
       "name": "InvalidTdaForMigration",
       "msg": "TDA not valid for migration."
+    },
+    {
+      "code": 6016,
+      "name": "StaleTipDistributionAccountForPayoutConfig",
+      "msg": "The given TipDistributionAccount is too old to seed a ValidatorPayoutConfig; it must be from the current or previous epoch."
     }
   ],
   "types": [

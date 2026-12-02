@@ -71,6 +71,12 @@ fn init_payout_config_ix(vote: &Pubkey, source_epoch: u64, payer: &Pubkey) -> In
     }
 }
 
+async fn set_epoch(ctx: &mut ProgramTestContext, epoch: u64) {
+    let mut clock: Clock = ctx.banks_client.get_sysvar().await.unwrap();
+    clock.epoch = epoch;
+    ctx.set_sysvar(&clock);
+}
+
 /// Program state with a TDA already created by the node identity at [EPOCH].
 async fn setup() -> (ProgramTestContext, Pubkey, Keypair, Pubkey) {
     let node = keypair_from_seed(&[2; 32]).unwrap();
@@ -93,9 +99,7 @@ async fn setup() -> (ProgramTestContext, Pubkey, Keypair, Pubkey) {
     );
     let mut ctx = test.start_with_context().await;
 
-    let mut clock: Clock = ctx.banks_client.get_sysvar().await.unwrap();
-    clock.epoch = EPOCH;
-    ctx.set_sysvar(&clock);
+    set_epoch(&mut ctx, EPOCH).await;
 
     let payer = ctx.payer.insecure_clone();
     let (config, bump) = Pubkey::find_program_address(&[Config::SEED], &PROGRAM_ID);
@@ -219,4 +223,59 @@ async fn test_payout_config_cannot_be_initialized_twice() {
     )
     .await
     .is_err());
+}
+
+/// The previous epoch's TDA is accepted: the current epoch's may not exist yet, since a
+/// validator only creates one on its first leader slot.
+#[tokio::test]
+async fn test_payout_config_accepts_previous_epoch_tda() {
+    let (mut ctx, vote, _node, upload_authority) = setup().await;
+
+    set_epoch(&mut ctx, EPOCH + 1).await;
+
+    let payer = ctx.payer.insecure_clone();
+    send(
+        &mut ctx,
+        init_payout_config_ix(&vote, EPOCH, &payer.pubkey()),
+        &payer,
+    )
+    .await
+    .unwrap();
+
+    let account = ctx
+        .banks_client
+        .get_account(payout_config_pda(&vote).0)
+        .await
+        .unwrap()
+        .unwrap();
+    let payout_config =
+        ValidatorPayoutConfig::try_deserialize(&mut account.data.as_slice()).unwrap();
+
+    assert_eq!(payout_config.merkle_root_upload_authority, upload_authority);
+    assert_eq!(payout_config.validator_commission_bps, COMMISSION_BPS);
+}
+
+/// An older TDA can hold payout terms the validator has since changed, so it cannot be used
+/// to seed the config. Otherwise an arbitrary payer could latch in superseded terms.
+#[tokio::test]
+async fn test_payout_config_rejects_stale_tda() {
+    let (mut ctx, vote, _node, _upload_authority) = setup().await;
+
+    set_epoch(&mut ctx, EPOCH + 2).await;
+
+    let attacker = ctx.payer.insecure_clone();
+    assert!(send(
+        &mut ctx,
+        init_payout_config_ix(&vote, EPOCH, &attacker.pubkey()),
+        &attacker,
+    )
+    .await
+    .is_err());
+
+    assert!(ctx
+        .banks_client
+        .get_account(payout_config_pda(&vote).0)
+        .await
+        .unwrap()
+        .is_none());
 }

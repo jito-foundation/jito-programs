@@ -301,6 +301,13 @@ pub mod jito_tip_distribution {
     ) -> Result<()> {
         let source = &ctx.accounts.source_tip_distribution_account;
 
+        let current_epoch = Clock::get()?.epoch;
+        if source.epoch_created_at > current_epoch
+            || current_epoch.saturating_sub(source.epoch_created_at) > 1
+        {
+            return Err(StaleTipDistributionAccountForPayoutConfig.into());
+        }
+
         let payout_config = &mut ctx.accounts.validator_payout_config;
         payout_config.validator_vote_account = source.validator_vote_account;
         payout_config.merkle_root_upload_authority = source.merkle_root_upload_authority;
@@ -455,6 +462,9 @@ pub enum ErrorCode {
 
     #[msg("TDA not valid for migration.")]
     InvalidTdaForMigration,
+
+    #[msg("The given TipDistributionAccount is too old to seed a ValidatorPayoutConfig; it must be from the current or previous epoch.")]
+    StaleTipDistributionAccountForPayoutConfig,
 }
 
 #[derive(Accounts)]
