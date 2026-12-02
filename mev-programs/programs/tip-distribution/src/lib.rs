@@ -3,7 +3,10 @@ use anchor_lang::{prelude::*, solana_program::clock::Clock};
 use solana_security_txt::security_txt;
 
 use crate::{
-    state::{ClaimStatus, Config, MerkleRoot, MerkleRootUploadConfig, TipDistributionAccount},
+    state::{
+        ClaimStatus, Config, MerkleRoot, MerkleRootUploadConfig, TipDistributionAccount,
+        ValidatorPayoutConfig,
+    },
     ErrorCode::Unauthorized,
 };
 
@@ -292,6 +295,98 @@ pub mod jito_tip_distribution {
         Ok(())
     }
 
+    /// Initialize a [ValidatorPayoutConfig] for the validator that owns `source_tip_distribution_account`.
+    pub fn initialize_validator_payout_config(
+        ctx: Context<InitializeValidatorPayoutConfig>,
+    ) -> Result<()> {
+        let source = &ctx.accounts.source_tip_distribution_account;
+
+        let current_epoch = Clock::get()?.epoch;
+        if source.epoch_created_at > current_epoch
+            || current_epoch.saturating_sub(source.epoch_created_at) > 1
+        {
+            return Err(StaleTipDistributionAccountForPayoutConfig.into());
+        }
+
+        let payout_config = &mut ctx.accounts.validator_payout_config;
+        payout_config.validator_vote_account = source.validator_vote_account;
+        payout_config.merkle_root_upload_authority = source.merkle_root_upload_authority;
+        payout_config.validator_commission_bps = source.validator_commission_bps;
+        payout_config.bump = ctx.bumps.validator_payout_config;
+        payout_config.validate()?;
+
+        emit!(ValidatorPayoutConfigInitializedEvent {
+            validator_payout_config: payout_config.key(),
+            validator_vote_account: payout_config.validator_vote_account,
+        });
+
+        Ok(())
+    }
+
+    /// Initialize a [`ValidatorPayoutConfig`] with caller-supplied values. Only the vote
+    /// account's authorized withdrawer may invoke this
+    pub fn initialize_validator_payout_config_with_withdrawer(
+        ctx: Context<InitializeValidatorPayoutConfigWithWithdrawer>,
+        merkle_root_upload_authority: Pubkey,
+        validator_commission_bps: u16,
+    ) -> Result<()> {
+        if validator_commission_bps > ctx.accounts.config.max_validator_commission_bps {
+            return Err(MaxValidatorCommissionFeeBpsExceeded.into());
+        }
+
+        let vote_account = &ctx.accounts.validator_vote_account;
+        let authorized_withdrawer = VoteState::deserialize_authorized_withdrawer(vote_account)?;
+        if authorized_withdrawer.ne(ctx.accounts.authorized_withdrawer.key) {
+            return Err(Unauthorized.into());
+        }
+
+        let payout_config = &mut ctx.accounts.validator_payout_config;
+        payout_config.validator_vote_account = vote_account.key();
+        payout_config.merkle_root_upload_authority = merkle_root_upload_authority;
+        payout_config.validator_commission_bps = validator_commission_bps;
+        payout_config.bump = ctx.bumps.validator_payout_config;
+        payout_config.validate()?;
+
+        emit!(ValidatorPayoutConfigInitializedEvent {
+            validator_payout_config: payout_config.key(),
+            validator_vote_account: payout_config.validator_vote_account,
+        });
+
+        Ok(())
+    }
+
+    /// Update an existing [`ValidatorPayoutConfig`]. Only the vote account's authorized
+    /// withdrawer may invoke this
+    pub fn update_validator_payout_config(
+        ctx: Context<UpdateValidatorPayoutConfig>,
+        merkle_root_upload_authority: Pubkey,
+        validator_commission_bps: u16,
+    ) -> Result<()> {
+        if validator_commission_bps > ctx.accounts.config.max_validator_commission_bps {
+            return Err(MaxValidatorCommissionFeeBpsExceeded.into());
+        }
+
+        let vote_account = &ctx.accounts.validator_vote_account;
+        let authorized_withdrawer = VoteState::deserialize_authorized_withdrawer(vote_account)?;
+        if authorized_withdrawer.ne(ctx.accounts.authorized_withdrawer.key) {
+            return Err(Unauthorized.into());
+        }
+
+        let payout_config = &mut ctx.accounts.validator_payout_config;
+        payout_config.merkle_root_upload_authority = merkle_root_upload_authority;
+        payout_config.validator_commission_bps = validator_commission_bps;
+        payout_config.validate()?;
+
+        emit!(ValidatorPayoutConfigUpdatedEvent {
+            validator_payout_config: payout_config.key(),
+            validator_vote_account: payout_config.validator_vote_account,
+            merkle_root_upload_authority,
+            validator_commission_bps,
+        });
+
+        Ok(())
+    }
+
     pub fn initialize_merkle_root_upload_config(
         ctx: Context<InitializeMerkleRootUploadConfig>,
         authority: Pubkey,
@@ -399,6 +494,9 @@ pub enum ErrorCode {
 
     #[msg("TDA not valid for migration.")]
     InvalidTdaForMigration,
+
+    #[msg("The given TipDistributionAccount is too old to seed a ValidatorPayoutConfig; it must be from the current or previous epoch.")]
+    StaleTipDistributionAccountForPayoutConfig,
 }
 
 #[derive(Accounts)]
@@ -463,10 +561,10 @@ pub struct InitializeTipDistributionAccount<'info> {
     pub tip_distribution_account: Account<'info, TipDistributionAccount>,
 
     /// CHECK: Safe because we check the vote program is the owner before deserialization.
-    /// The validator's vote account is used to check this transaction's signer is also the authorized withdrawer.
+    /// The validator's vote account is used to check this transaction's signer.
     pub validator_vote_account: AccountInfo<'info>,
 
-    /// Must be equal to the supplied validator vote account's authorized withdrawer.
+    /// The vote account's node identity, or its authorized voter for this or the previous epoch.
     #[account(mut)]
     pub signer: Signer<'info>,
 
@@ -610,6 +708,91 @@ impl UploadMerkleRoot<'_> {
 }
 
 #[derive(Accounts)]
+pub struct InitializeValidatorPayoutConfig<'info> {
+    #[account(seeds = [Config::SEED], bump)]
+    pub config: Account<'info, Config>,
+
+    #[account(
+        init,
+        seeds = [
+            ValidatorPayoutConfig::SEED,
+            source_tip_distribution_account.validator_vote_account.as_ref(),
+        ],
+        bump,
+        payer = payer,
+        space = ValidatorPayoutConfig::SIZE,
+        rent_exempt = enforce
+    )]
+    pub validator_payout_config: Account<'info, ValidatorPayoutConfig>,
+
+    #[account(
+        seeds = [
+            TipDistributionAccount::SEED,
+            source_tip_distribution_account.validator_vote_account.as_ref(),
+            source_tip_distribution_account.epoch_created_at.to_le_bytes().as_ref(),
+        ],
+        bump = source_tip_distribution_account.bump,
+    )]
+    pub source_tip_distribution_account: Account<'info, TipDistributionAccount>,
+
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct InitializeValidatorPayoutConfigWithWithdrawer<'info> {
+    #[account(seeds = [Config::SEED], bump)]
+    pub config: Account<'info, Config>,
+
+    #[account(
+        init,
+        seeds = [
+            ValidatorPayoutConfig::SEED,
+            validator_vote_account.key().as_ref(),
+        ],
+        bump,
+        payer = authorized_withdrawer,
+        space = ValidatorPayoutConfig::SIZE,
+        rent_exempt = enforce
+    )]
+    pub validator_payout_config: Account<'info, ValidatorPayoutConfig>,
+
+    /// CHECK: Safe because we check the vote program is the owner before deserialization.
+    pub validator_vote_account: AccountInfo<'info>,
+
+    /// Must be the vote account's authorized withdrawer.
+    #[account(mut)]
+    pub authorized_withdrawer: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct UpdateValidatorPayoutConfig<'info> {
+    #[account(seeds = [Config::SEED], bump)]
+    pub config: Account<'info, Config>,
+
+    #[account(
+        mut,
+        seeds = [
+            ValidatorPayoutConfig::SEED,
+            validator_vote_account.key().as_ref(),
+        ],
+        bump = validator_payout_config.bump,
+        rent_exempt = enforce,
+    )]
+    pub validator_payout_config: Account<'info, ValidatorPayoutConfig>,
+
+    /// CHECK: Safe because we check the vote program is the owner before deserialization.
+    pub validator_vote_account: AccountInfo<'info>,
+
+    /// Must be the vote account's authorized withdrawer.
+    pub authorized_withdrawer: Signer<'info>,
+}
+
+#[derive(Accounts)]
 pub struct InitializeMerkleRootUploadConfig<'info> {
     #[account(mut, rent_exempt = enforce)]
     pub config: Account<'info, Config>,
@@ -690,6 +873,20 @@ pub struct MigrateTdaMerkleRootUploadAuthority<'info> {
 #[event]
 pub struct TipDistributionAccountInitializedEvent {
     pub tip_distribution_account: Pubkey,
+}
+
+#[event]
+pub struct ValidatorPayoutConfigInitializedEvent {
+    pub validator_payout_config: Pubkey,
+    pub validator_vote_account: Pubkey,
+}
+
+#[event]
+pub struct ValidatorPayoutConfigUpdatedEvent {
+    pub validator_payout_config: Pubkey,
+    pub validator_vote_account: Pubkey,
+    pub merkle_root_upload_authority: Pubkey,
+    pub validator_commission_bps: u16,
 }
 
 #[event]

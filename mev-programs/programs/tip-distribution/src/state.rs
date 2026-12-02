@@ -40,7 +40,7 @@ pub struct TipDistributionAccount {
     /// The merkle root used to verify user claims from this account.
     pub merkle_root: Option<MerkleRoot>,
 
-    /// Epoch for which this account was created.  
+    /// Epoch for which this account was created.
     pub epoch_created_at: u64,
 
     /// The commission basis points this validator charges.
@@ -195,4 +195,38 @@ impl MerkleRootUploadConfig {
     pub const SEED: &'static [u8] = b"ROOT_UPLOAD_CONFIG";
 
     pub const SIZE: usize = HEADER_SIZE + size_of::<Self>();
+}
+
+/// Per-validator payout config, carried across epochs.
+#[account]
+#[derive(Default)]
+pub struct ValidatorPayoutConfig {
+    /// The vote account this config applies to.
+    pub validator_vote_account: Pubkey,
+
+    /// Copied into [TipDistributionAccount::merkle_root_upload_authority].
+    pub merkle_root_upload_authority: Pubkey,
+
+    /// Copied into [TipDistributionAccount::validator_commission_bps].
+    pub validator_commission_bps: u16,
+
+    /// The bump used to generate this account
+    pub bump: u8,
+}
+
+impl ValidatorPayoutConfig {
+    pub const SEED: &'static [u8] = b"VALIDATOR_PAYOUT_CONFIG";
+
+    pub const SIZE: usize = HEADER_SIZE + size_of::<Self>();
+
+    pub fn validate(&self) -> Result<()> {
+        let default_pubkey = Pubkey::default();
+        if self.validator_vote_account == default_pubkey
+            || self.merkle_root_upload_authority == default_pubkey
+        {
+            return Err(AccountValidationFailure.into());
+        }
+
+        Ok(())
+    }
 }
