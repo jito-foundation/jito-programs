@@ -1,3 +1,5 @@
+#![allow(deprecated)]
+
 use anchor_lang::{prelude::*, solana_program::clock::Clock};
 #[cfg(not(feature = "no-entrypoint"))]
 use solana_security_txt::security_txt;
@@ -28,7 +30,7 @@ pub mod state;
 
 declare_id!("Priority6weCZ5HwDn29NxLFpb7TDp2iLZ6XKc5e8d3");
 
-#[program]
+#[program(legacy_idl)]
 pub mod jito_priority_fee_distribution {
     use jito_programs_vote_state::VoteState;
     use solana_program::native_token::Sol;

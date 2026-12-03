@@ -1,3 +1,5 @@
+#![allow(deprecated)]
+
 use std::result;
 
 use anchor_lang::{prelude::*, Discriminator};
@@ -69,7 +71,7 @@ impl Fees {
     }
 }
 
-#[program]
+#[program(legacy_idl)]
 pub mod jito_tip_payment {
     use super::*;
 

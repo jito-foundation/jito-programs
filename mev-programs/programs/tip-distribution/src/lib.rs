@@ -1,3 +1,5 @@
+#![allow(deprecated)]
+
 use anchor_lang::{prelude::*, solana_program::clock::Clock};
 use solana_program::hash;
 #[cfg(not(feature = "no-entrypoint"))]
@@ -31,7 +33,7 @@ declare_id!("4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7");
 #[cfg(not(feature = "mainnet"))]
 declare_id!("DzvGET57TAgEDxvm3ERUM4GNcsAJdqjDLCne9sdfY4wf");
 
-#[program]
+#[program(legacy_idl)]
 pub mod jito_tip_distribution {
     use jito_programs_vote_state::VoteState;
 
