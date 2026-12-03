@@ -28,22 +28,18 @@ jobs:
       - name: Install latest stable
         uses: actions-rs/toolchain@v1
         with:
-          toolchain: nightly-2025-04-01-x86_64-unknown-linux-gnu
+          toolchain: nightly-2025-08-01-x86_64-unknown-linux-gnu
           components: rustfmt, clippy
       - name: clippy
         working-directory: ./mev-programs
-        run: cargo +nightly-2025-04-01 clippy
+        run: cargo +nightly-2025-08-01 clippy
         shell: bash
       - name: Install cargo-audit from crates.io
         uses: baptiste0928/cargo-install@v3
         with:
           crate: cargo-audit
           version: "0.22.0"
-      # Off-chain (CLI / program-test) deps with no fix we can take:
-      # - h2 0.3, rustls 0.21, rustls-webpki 0.101, webpki-roots 0.24/0.25:
-      #   no patched release on the semver line solana 2.2 pins
-      # - quinn-proto: >=0.11.18 pulls serde/syn/rand major bumps
-      # - time: >=0.3.47 needs rustc 1.88, toolchain is 1.85
+      # Advisories with no fix we can take are listed in mev-programs/.cargo/audit.toml
       - run: >-
           cargo audit
         working-directory: ./mev-programs
@@ -60,7 +56,7 @@ jobs:
           cache-workspaces:
             ./mev-programs/
           components: rustfmt, clippy
-          toolchain: nightly-2024-11-22
+          toolchain: nightly-2025-08-01
       - name: Install cargo-sort from crates.io
         uses: baptiste0928/cargo-install@v3
         with:
