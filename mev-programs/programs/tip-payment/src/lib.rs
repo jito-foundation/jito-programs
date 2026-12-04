@@ -293,10 +293,8 @@ fn handle_payments(
             tip_accounts.first().unwrap(),
         )?;
         if amount_transferred_to_tip_receiver == 0 {
-            msg!(
-                "WARN: did not transfer tip receiver lamports to {:?}",
-                tip_receiver.key()
-            );
+            msg!("WARN: did not transfer tip receiver lamports to");
+            tip_receiver.key().log();
         }
         amount_transferred_to_tip_receiver
     } else {
@@ -311,10 +309,8 @@ fn handle_payments(
             tip_accounts.first().unwrap(),
         )?;
         if amount_transferred_to_block_builder == 0 {
-            msg!(
-                "WARN: did not transfer block builder lamports to {:?}",
-                block_builder.key()
-            );
+            msg!("WARN: did not transfer block builder lamports to");
+            block_builder.key().log();
         }
         amount_transferred_to_block_builder
     } else {
