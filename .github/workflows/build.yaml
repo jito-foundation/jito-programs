@@ -209,26 +209,3 @@ jobs:
             mev-programs/target/idl/jito_tip_distribution.json
             mev-programs/target/idl/jito_tip_payment.json
             mev-programs/target/idl/jito_priority_fee_distribution.json
-      # Push to anchor repository
-      - name: Install anchor for publishing
-        uses: baptiste0928/cargo-install@v3
-        with:
-          crate: anchor-cli
-          git: https://github.com/coral-xyz/anchor
-          tag: v1.2.1
-      - name: Anchor Login
-        if: startsWith(github.ref, 'refs/tags/')
-        working-directory: ./mev-programs
-        run: anchor login ${{ secrets.ANCHOR_PUBLISH_TOKEN }}
-      - name: Publish tip-payment source code
-        if: startsWith(github.ref, 'refs/tags/')
-        working-directory: ./mev-programs
-        run: yes 'yes' | anchor publish jito_tip_payment --skip-build --provider.cluster mainnet
-      - name: Publish tip-distribution source code
-        if: startsWith(github.ref, 'refs/tags/')
-        working-directory: ./mev-programs
-        run: yes 'yes' | anchor publish jito_tip_distribution --skip-build --provider.cluster mainnet
-      - name: Publish priority-fee-distribution source code
-        if: startsWith(github.ref, 'refs/tags/')
-        working-directory: ./mev-programs
-        run: yes 'yes' | anchor publish jito_priority_fee_distribution --skip-build --provider.cluster mainnet
