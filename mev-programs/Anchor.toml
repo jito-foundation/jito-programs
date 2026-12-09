@@ -23,9 +23,6 @@ members = [
 ]
 exclude = ["programs/vote-state"]
 
-[registry]
-url = "https://anchor.projectserum.com"
-
 [scripts]
 test = "yarn ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.{ts,js}"
 
@@ -37,4 +34,4 @@ bind_address = "127.0.0.1"
 resolution = false
 
 [toolchain]
-anchor_version = "0.31.1"
+anchor_version = "1.2.1"
