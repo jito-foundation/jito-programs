@@ -98,16 +98,7 @@ mod tests {
 
     fn voters(data: &[u8], owner: &Pubkey) -> Result<BTreeMap<u64, Pubkey>> {
         let (key, mut lamports, mut data) = (Pubkey::new_unique(), 1, data.to_vec());
-        let account = AccountInfo::new(
-            &key,
-            false,
-            false,
-            &mut lamports,
-            &mut data,
-            owner,
-            false,
-            0,
-        );
+        let account = AccountInfo::new(&key, false, false, &mut lamports, &mut data, owner, false);
         VoteState::deserialize_authorized_voters(&account)
     }
 
@@ -133,16 +124,8 @@ mod tests {
         let vote_program = Pubkey::from(solana_sdk_ids::vote::id().to_bytes());
         let withdrawer = |data: &[u8], owner: &Pubkey| {
             let (key, mut lamports, mut data) = (Pubkey::new_unique(), 1, data.to_vec());
-            let account = AccountInfo::new(
-                &key,
-                false,
-                false,
-                &mut lamports,
-                &mut data,
-                owner,
-                false,
-                0,
-            );
+            let account =
+                AccountInfo::new(&key, false, false, &mut lamports, &mut data, owner, false);
             VoteState::deserialize_authorized_withdrawer(&account)
         };
 

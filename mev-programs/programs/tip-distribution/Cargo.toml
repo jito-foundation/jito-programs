@@ -33,4 +33,5 @@ solana-security-txt = { workspace = true }
 [dev-dependencies]
 solana-program-test = { workspace = true }
 solana-sdk = { workspace = true }
+solana-sdk-ids = { workspace = true }
 tokio = { workspace = true }

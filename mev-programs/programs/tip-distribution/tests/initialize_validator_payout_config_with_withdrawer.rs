@@ -9,9 +9,9 @@ use solana_sdk::{
     pubkey::Pubkey,
     signature::{Keypair, Signer},
     signer::keypair::keypair_from_seed,
-    system_program,
     transaction::{Transaction, TransactionError},
 };
+use solana_sdk_ids::{system_program, vote};
 
 /// CI runs this against the `mainnet` build (`cargo build-sbf --features mainnet`).
 const PROGRAM_ID: Pubkey = pubkey!("4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7");
@@ -92,7 +92,7 @@ async fn setup() -> (ProgramTestContext, Pubkey, Keypair, Keypair) {
         Account {
             lamports: 1_000_000_000,
             data: vote_data,
-            owner: solana_sdk::vote::program::id(),
+            owner: vote::id(),
             ..Account::default()
         },
     );
