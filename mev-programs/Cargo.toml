@@ -32,6 +32,7 @@ jito-tip-payment = { path = "programs/tip-payment", version = "=0.1.10" }
 proc-macro2 = "=1.0.95"
 serde = "1.0.138"
 serde_derive = "1.0.103"
+solana-account-decoder = "4.3.0"
 solana-client = "4.3.0"
 solana-commitment-config = "3.1.1"
 solana-compute-budget-interface = "3.1.0"

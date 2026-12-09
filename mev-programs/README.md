@@ -25,6 +25,73 @@ The merkle roots are what is used to determine what portion of the MEV in the bu
 [Here](https://github.com/jito-foundation/jito-solana/tree/master/tip-distributor) is an example of what that workflow could look like.
 - Claimants/Stakers then have up to some configured number of epochs to claim their share of the MEV across all buckets.
 
+### tip-distribution-cli
+A CLI for inspecting tip-distribution accounts and sending a few of the program's instructions.
+Every subcommand accepts the global `--rpc-url` (default `http://localhost:8899`) and `--program-id`
+(default `4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7`) flags.
+
+```bash
+cargo run -p tip-distribution-cli -- --help
+```
+
+#### initialize-validator-payout-config
+Creates the validator's `ValidatorPayoutConfig` PDA, copying `merkle_root_upload_authority` and
+`validator_commission_bps` from an existing tip distribution account owned by the same validator.
+The source account is resolved automatically: the CLI reads the current epoch from the RPC and
+picks the validator's tip distribution account for that epoch, falling back to the previous epoch
+if it doesn't exist yet. Those are the only two epochs the program accepts, so if neither account
+exists the command fails before sending a transaction.
+Anyone may pay the rent; the validator does not need to sign.
+
+```bash
+cargo run -p tip-distribution-cli -- \
+  --rpc-url https://api.mainnet-beta.solana.com \
+  initialize-validator-payout-config \
+  --payer-keypair-path ~/.config/solana/id.json \
+  --vote-account <VALIDATOR_VOTE_ACCOUNT>
+```
+
+#### initialize-validator-payout-configs
+Bulk version of the above. Fetches every tip distribution account created in `--epoch`
+(defaults to the previous epoch), skips the validators that already have a payout config, and
+initializes the rest in batched transactions. Re-running the command only creates what is still
+missing, so it is safe to retry after a partial failure.
+
+```bash
+# Preview first
+cargo run -p tip-distribution-cli -- \
+  --rpc-url https://api.mainnet-beta.solana.com \
+  initialize-validator-payout-configs \
+  --payer-keypair-path ~/.config/solana/id.json \
+  --dry-run
+
+# Then send
+cargo run -p tip-distribution-cli -- \
+  --rpc-url https://api.mainnet-beta.solana.com \
+  initialize-validator-payout-configs \
+  --payer-keypair-path ~/.config/solana/id.json \
+  --batch-size 5
+```
+
+Notes:
+- `--batch-size` (default `5`) controls how many configs are created per transaction. Each one
+  allocates an account, so raising it too far will exceed the transaction size or compute limit.
+- The payer funds the rent for every account it creates; make sure it holds enough SOL.
+- Failed batches are reported with their vote accounts and the command exits non-zero, but the
+  remaining batches still run.
+- This command uses `getProgramAccounts`, which many public RPC endpoints rate-limit or disable.
+  A dedicated RPC provider is recommended.
+
+#### get-validator-payout-config
+Prints the validator's `ValidatorPayoutConfig`.
+
+```bash
+cargo run -p tip-distribution-cli -- \
+  --rpc-url https://api.mainnet-beta.solana.com \
+  get-validator-payout-config \
+  --vote-account <VALIDATOR_VOTE_ACCOUNT>
+```
+
 ## jito-protecc
 Simple on-chain program that's meant to wrap the inner transactions of a bundle (inner instructions of a transaction), aborting should the signer's lamports change negatively.
 

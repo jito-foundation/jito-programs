@@ -108,6 +108,41 @@ pub fn initialize_tip_distribution_account_ix(
     }
 }
 
+pub struct InitializeValidatorPayoutConfigArgs;
+pub struct InitializeValidatorPayoutConfigAccounts {
+    pub config: Pubkey,
+    pub validator_payout_config: Pubkey,
+    pub source_tip_distribution_account: Pubkey,
+    pub payer: Pubkey,
+    pub system_program: Pubkey,
+}
+pub fn initialize_validator_payout_config_ix(
+    program_id: Pubkey,
+    _args: InitializeValidatorPayoutConfigArgs,
+    accounts: InitializeValidatorPayoutConfigAccounts,
+) -> Instruction {
+    let InitializeValidatorPayoutConfigAccounts {
+        config,
+        validator_payout_config,
+        source_tip_distribution_account,
+        payer,
+        system_program,
+    } = accounts;
+
+    Instruction {
+        program_id,
+        data: jito_tip_distribution::instruction::InitializeValidatorPayoutConfig {}.data(),
+        accounts: jito_tip_distribution::accounts::InitializeValidatorPayoutConfig {
+            config,
+            validator_payout_config,
+            source_tip_distribution_account,
+            payer,
+            system_program,
+        }
+        .to_account_metas(None),
+    }
+}
+
 pub struct CloseClaimStatusArgs;
 pub struct CloseClaimStatusAccounts {
     pub config: Pubkey,

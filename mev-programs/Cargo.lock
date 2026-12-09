@@ -8760,6 +8760,7 @@ dependencies = [
  "clap",
  "jito-tip-distribution",
  "jito-tip-distribution-sdk",
+ "solana-account-decoder",
  "solana-client",
  "solana-sdk",
 ]
