@@ -71,6 +71,8 @@ pub mod jito_tip_distribution {
         validator_commission_bps: u16,
         bump: u8,
     ) -> Result<()> {
+        let _ = bump;
+
         if validator_commission_bps > ctx.accounts.config.max_validator_commission_bps {
             return Err(MaxValidatorCommissionFeeBpsExceeded.into());
         }
