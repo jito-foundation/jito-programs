@@ -24,7 +24,11 @@ security_txt! {
     source_release: std::env!("GIT_REF_NAME")
 }
 
+#[cfg(not(feature = "testnet"))]
 declare_id!("T1pyyaTNZsKv2WcRAB8oVnk93mLJw2XzjtVYqCsaHqt");
+
+#[cfg(feature = "testnet")]
+declare_id!("GJHtFqM9agxPmkeKjHny6qiRKrXZALvvFGiKf11QE7hy");
 
 /// We've decided to hardcode the seeds, effectively meaning the following PDAs owned by this program are singleton.
 ///
@@ -42,9 +46,17 @@ pub const TIP_ACCOUNT_SEED_6: &[u8] = b"TIP_ACCOUNT_6";
 pub const TIP_ACCOUNT_SEED_7: &[u8] = b"TIP_ACCOUNT_7";
 
 /// Allowed `(block_builder, commission_pct)` pairs; changing this list requires a program upgrade.
+/// The `testnet` feature swaps in the testnet program ID and block builder.
+#[cfg(not(feature = "testnet"))]
 pub const ALLOWED_BLOCK_BUILDERS: &[(Pubkey, u64)] = &[
     // Jito block engine
     (pubkey!("GSyXx6WRm2o6Qu4RWxTH17swLZKpTKQdQTS2uGcus1NF"), 3),
+];
+
+#[cfg(feature = "testnet")]
+pub const ALLOWED_BLOCK_BUILDERS: &[(Pubkey, u64)] = &[
+    // Jito testnet block engine
+    (pubkey!("FJJycCDD55ZJ79nrYnhR8S89bbNdawUAoCzhUQZoApVk"), 3),
 ];
 
 pub const HEADER: usize = 8;
