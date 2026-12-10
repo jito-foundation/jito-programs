@@ -92,7 +92,7 @@ pub mod jito_tip_distribution {
         distribution_acc.expires_at = current_epoch
             .checked_add(ctx.accounts.config.num_epochs_valid)
             .ok_or(ArithmeticError)?;
-        distribution_acc.bump = bump;
+        distribution_acc.bump = ctx.bumps.tip_distribution_account;
         distribution_acc.validate()?;
 
         emit!(TipDistributionAccountInitializedEvent {
@@ -605,7 +605,7 @@ pub struct CloseTipDistributionAccount<'info> {
             validator_vote_account.key().as_ref(),
             epoch.to_le_bytes().as_ref(),
         ],
-        bump = tip_distribution_account.bump,
+        bump,
     )]
     pub tip_distribution_account: Account<'info, TipDistributionAccount>,
 
