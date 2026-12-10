@@ -41,6 +41,12 @@ pub const TIP_ACCOUNT_SEED_5: &[u8] = b"TIP_ACCOUNT_5";
 pub const TIP_ACCOUNT_SEED_6: &[u8] = b"TIP_ACCOUNT_6";
 pub const TIP_ACCOUNT_SEED_7: &[u8] = b"TIP_ACCOUNT_7";
 
+/// Allowed `(block_builder, commission_pct)` pairs; changing this list requires a program upgrade.
+pub const ALLOWED_BLOCK_BUILDERS: &[(Pubkey, u64)] = &[
+    // Jito block engine
+    (pubkey!("GSyXx6WRm2o6Qu4RWxTH17swLZKpTKQdQTS2uGcus1NF"), 3),
+];
+
 pub const HEADER: usize = 8;
 
 struct Fees {
@@ -184,6 +190,17 @@ pub mod jito_tip_payment {
             || is_sysvar(&ctx.accounts.new_block_builder)
             || is_config(&ctx.accounts.new_block_builder)
         {
+            return Err(TipPaymentError::InvalidBlockBuilder.into());
+        }
+
+        let new_block_builder = ctx.accounts.new_block_builder.key();
+        if !ALLOWED_BLOCK_BUILDERS.contains(&(new_block_builder, block_builder_commission)) {
+            if ALLOWED_BLOCK_BUILDERS
+                .iter()
+                .any(|(b, _)| *b == new_block_builder)
+            {
+                return Err(TipPaymentError::InvalidFee.into());
+            }
             return Err(TipPaymentError::InvalidBlockBuilder.into());
         }
 
@@ -610,7 +627,7 @@ pub struct ChangeBlockBuilder<'info> {
     #[account(mut, constraint = old_block_builder.key() == config.block_builder)]
     pub old_block_builder: UncheckedAccount<'info>,
 
-    /// CHECK: any new, writable account is allowed as block builder
+    /// CHECK: must be in ALLOWED_BLOCK_BUILDERS; checked in change_block_builder
     #[account(mut)]
     pub new_block_builder: UncheckedAccount<'info>,
 
