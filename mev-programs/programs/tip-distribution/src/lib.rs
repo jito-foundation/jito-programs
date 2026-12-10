@@ -72,6 +72,8 @@ pub mod jito_tip_distribution {
         validator_commission_bps: u16,
         bump: u8,
     ) -> Result<()> {
+        let _ = (merkle_root_upload_authority, validator_commission_bps, bump);
+
         let payout_config = &ctx.accounts.validator_payout_config;
         if payout_config.validator_commission_bps > ctx.accounts.config.max_validator_commission_bps
         {
@@ -100,7 +102,7 @@ pub mod jito_tip_distribution {
         distribution_acc.expires_at = current_epoch
             .checked_add(ctx.accounts.config.num_epochs_valid)
             .ok_or(ArithmeticError)?;
-        distribution_acc.bump = bump;
+        distribution_acc.bump = ctx.bumps.tip_distribution_account;
         distribution_acc.validate()?;
 
         emit!(TipDistributionAccountInitializedEvent {
@@ -624,7 +626,7 @@ pub struct CloseTipDistributionAccount<'info> {
             validator_vote_account.key().as_ref(),
             epoch.to_le_bytes().as_ref(),
         ],
-        bump = tip_distribution_account.bump,
+        bump,
     )]
     pub tip_distribution_account: Account<'info, TipDistributionAccount>,
 
