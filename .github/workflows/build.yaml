@@ -138,13 +138,14 @@ jobs:
         working-directory: ./mev-programs
         run: SBF_OUT_DIR=$(pwd)/target/deploy cargo nextest run
 
-      # The testnet build has its own program ID and block builder allowlist
+      # The testnet build has its own program ID and block builder allowlist.
+      # `no-entrypoint` matches the workspace test build, where the CLI enables it.
       - name: Run tip-payment tests against the testnet build
         working-directory: ./mev-programs
         run: |
           cargo build-sbf --arch v3 --manifest-path programs/tip-payment/Cargo.toml --features testnet --sbf-out-dir target/deploy-testnet
           cp target/deploy/jito_tip_distribution.so target/deploy-testnet/
-          SBF_OUT_DIR=$(pwd)/target/deploy-testnet cargo nextest run -p jito-tip-payment --features testnet
+          SBF_OUT_DIR=$(pwd)/target/deploy-testnet cargo nextest run -p jito-tip-payment --features testnet,no-entrypoint
 
       # Slow anchor tests
       - run: solana-keygen new --no-bip39-passphrase # needed for tests
