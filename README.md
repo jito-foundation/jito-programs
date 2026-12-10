@@ -16,3 +16,10 @@ This will:
 - Rebuild the IDLs
 - Create a git tag
 - Push changes and tags
+
+## Cluster Builds
+
+The two tip programs select their cluster with opposite Cargo features:
+
+- `jito-tip-payment` builds for mainnet by default. Pass `--features jito-tip-payment/testnet` for the testnet program ID and block builder allowlist.
+- `jito-tip-distribution` builds for testnet by default. Pass `--features jito-tip-distribution/mainnet` for the mainnet program ID.
