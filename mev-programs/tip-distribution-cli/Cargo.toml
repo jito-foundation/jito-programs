@@ -15,5 +15,6 @@ bs58 = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 jito-tip-distribution = { workspace = true, features = ["no-entrypoint"] }
 jito-tip-distribution-sdk = { workspace = true }
+solana-account-decoder = { workspace = true }
 solana-client = { workspace = true }
 solana-sdk = { workspace = true }

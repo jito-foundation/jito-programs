@@ -3142,7 +3142,11 @@ dependencies = [
  "anchor-lang",
  "jito-programs-vote-state",
  "solana-program 5.1.0",
+ "solana-program-test",
+ "solana-sdk",
+ "solana-sdk-ids",
  "solana-security-txt",
+ "tokio",
 ]
 
 [[package]]
@@ -8756,6 +8760,7 @@ dependencies = [
  "clap",
  "jito-tip-distribution",
  "jito-tip-distribution-sdk",
+ "solana-account-decoder",
  "solana-client",
  "solana-sdk",
 ]
