@@ -138,6 +138,15 @@ jobs:
         working-directory: ./mev-programs
         run: SBF_OUT_DIR=$(pwd)/target/deploy cargo nextest run
 
+      # The testnet build has its own program ID and block builder allowlist.
+      # `no-entrypoint` matches the workspace test build, where the CLI enables it.
+      - name: Run tip-payment tests against the testnet build
+        working-directory: ./mev-programs
+        run: |
+          cargo build-sbf --arch v3 --manifest-path programs/tip-payment/Cargo.toml --features testnet --sbf-out-dir target/deploy-testnet
+          cp target/deploy/jito_tip_distribution.so target/deploy-testnet/
+          SBF_OUT_DIR=$(pwd)/target/deploy-testnet cargo nextest run -p jito-tip-payment --features testnet,no-entrypoint
+
       # Slow anchor tests
       - run: solana-keygen new --no-bip39-passphrase # needed for tests
       - name: Copy IDLs for tests
@@ -175,6 +184,8 @@ jobs:
         run: |
           solana-verify build --arch v3 --library-name jito_tip_distribution --base-image solanafoundation/solana-verifiable-build:4.3.0 -- --features jito-tip-distribution/mainnet
           sudo mv target/deploy/jito_tip_distribution.so target/deploy/jito_tip_distribution-mainnet.so
+          solana-verify build --arch v3 --library-name jito_tip_payment --base-image solanafoundation/solana-verifiable-build:4.3.0 -- --features jito-tip-payment/testnet
+          sudo mv target/deploy/jito_tip_payment.so target/deploy/jito_tip_payment-testnet.so
           solana-verify build --arch v3 --library-name jito_tip_payment --base-image solanafoundation/solana-verifiable-build:4.3.0
           solana-verify build --arch v3 --library-name jito_priority_fee_distribution --base-image solanafoundation/solana-verifiable-build:4.3.0
           solana-verify build --arch v3 --library-name jito_tip_distribution --base-image solanafoundation/solana-verifiable-build:4.3.0
@@ -188,6 +199,7 @@ jobs:
             mev-programs/target/deploy/jito_tip_distribution-mainnet.so
             mev-programs/target/deploy/jito_tip_distribution-testnet.so
             mev-programs/target/deploy/jito_tip_payment.so
+            mev-programs/target/deploy/jito_tip_payment-testnet.so
             mev-programs/target/deploy/jito_priority_fee_distribution.so
             mev-programs/programs/tip-distribution/idl/jito_tip_distribution.json
             mev-programs/programs/tip-payment/idl/jito_tip_payment.json
@@ -205,6 +217,7 @@ jobs:
             mev-programs/target/deploy/jito_tip_distribution-mainnet.so
             mev-programs/target/deploy/jito_tip_distribution-testnet.so
             mev-programs/target/deploy/jito_tip_payment.so
+            mev-programs/target/deploy/jito_tip_payment-testnet.so
             mev-programs/target/deploy/jito_priority_fee_distribution.so
             mev-programs/programs/tip-distribution/idl/jito_tip_distribution.json
             mev-programs/programs/tip-payment/idl/jito_tip_payment.json
