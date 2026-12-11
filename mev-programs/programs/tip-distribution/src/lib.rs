@@ -65,31 +65,39 @@ pub mod jito_tip_distribution {
 
     /// Initialize a new [TipDistributionAccount] associated with the given validator vote key
     /// and current epoch.
+    #[allow(unused_variables)]
     pub fn initialize_tip_distribution_account(
         ctx: Context<InitializeTipDistributionAccount>,
         merkle_root_upload_authority: Pubkey,
         validator_commission_bps: u16,
         bump: u8,
     ) -> Result<()> {
-        let _ = bump;
+        let _ = (merkle_root_upload_authority, validator_commission_bps, bump);
 
-        if validator_commission_bps > ctx.accounts.config.max_validator_commission_bps {
+        let payout_config = &ctx.accounts.validator_payout_config;
+        if payout_config.validator_commission_bps > ctx.accounts.config.max_validator_commission_bps
+        {
             return Err(MaxValidatorCommissionFeeBpsExceeded.into());
         }
 
-        let validator_vote_account_node_pubkey =
-            VoteState::deserialize_node_pubkey(&ctx.accounts.validator_vote_account)?;
-        if validator_vote_account_node_pubkey != *ctx.accounts.signer.key {
-            return Err(Unauthorized.into());
-        }
-
         let current_epoch = Clock::get()?.epoch;
+        let vote_account = &ctx.accounts.validator_vote_account;
+        let signer = ctx.accounts.signer.key;
+        if VoteState::deserialize_node_pubkey(vote_account)? != *signer {
+            let voters = VoteState::deserialize_authorized_voters(vote_account)?;
+            let voter_for = |epoch| voters.range(..=epoch).next_back().map(|(_, voter)| voter);
+            if voter_for(current_epoch) != Some(signer)
+                && voter_for(current_epoch.saturating_sub(1)) != Some(signer)
+            {
+                return Err(Unauthorized.into());
+            }
+        }
 
         let distribution_acc = &mut ctx.accounts.tip_distribution_account;
         distribution_acc.validator_vote_account = ctx.accounts.validator_vote_account.key();
         distribution_acc.epoch_created_at = current_epoch;
-        distribution_acc.validator_commission_bps = validator_commission_bps;
-        distribution_acc.merkle_root_upload_authority = merkle_root_upload_authority;
+        distribution_acc.validator_commission_bps = payout_config.validator_commission_bps;
+        distribution_acc.merkle_root_upload_authority = payout_config.merkle_root_upload_authority;
         distribution_acc.merkle_root = None;
         distribution_acc.expires_at = current_epoch
             .checked_add(ctx.accounts.config.num_epochs_valid)
@@ -563,6 +571,17 @@ pub struct InitializeTipDistributionAccount<'info> {
     /// CHECK: Safe because we check the vote program is the owner before deserialization.
     /// The validator's vote account is used to check this transaction's signer.
     pub validator_vote_account: UncheckedAccount<'info>,
+
+    /// Supplies this account's payout terms. Seeded by the vote account, so another
+    /// validator's config cannot be substituted.
+    #[account(
+        seeds = [
+            ValidatorPayoutConfig::SEED,
+            validator_vote_account.key().as_ref(),
+        ],
+        bump = validator_payout_config.bump,
+    )]
+    pub validator_payout_config: Account<'info, ValidatorPayoutConfig>,
 
     /// The vote account's node identity, or its authorized voter for this or the previous epoch.
     #[account(mut)]

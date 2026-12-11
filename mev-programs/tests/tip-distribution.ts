@@ -17,6 +17,7 @@ const TIP_DISTRIBUTION_ACCOUNT_LEN = 168;
 const CLAIM_STATUS_SEED = "CLAIM_STATUS";
 const CLAIM_STATUS_LEN = 104;
 const ROOT_UPLOAD_CONFIG_SEED = "ROOT_UPLOAD_CONFIG";
+const VALIDATOR_PAYOUT_CONFIG_SEED = "VALIDATOR_PAYOUT_CONFIG";
 const JITO_MERKLE_UPLOAD_AUTHORITY = new anchor.web3.PublicKey(
     "GZctHpWXmsZC1YHACTGGcHhYxjdRqQvTpYkb9LMvxDib",
 );
@@ -33,6 +34,15 @@ const tipDistribution = anchor.workspace
 // globals
 let configAccount, configBump, merkleRootUploadConfigKey;
 let authority: anchor.web3.Keypair;
+
+const validatorPayoutConfigPda = (validatorVoteAccount: PublicKey) =>
+    anchor.web3.PublicKey.findProgramAddressSync(
+        [
+            Buffer.from(VALIDATOR_PAYOUT_CONFIG_SEED, "utf8"),
+            validatorVoteAccount.toBuffer(),
+        ],
+        tipDistribution.programId,
+    );
 
 describe("tests tip_distribution", () => {
     before(async () => {
@@ -142,6 +152,7 @@ describe("tests tip_distribution", () => {
         } = await setup_initTipDistributionAccount();
 
         // then
+        let err: any;
         try {
             await call_initTipDistributionAccount({
                 validatorCommissionBps: maxValidatorCommissionBps + 1,
@@ -153,15 +164,21 @@ describe("tests tip_distribution", () => {
                 tipDistributionAccount,
                 bump,
             });
-            assert.fail("expected exception to be thrown");
         } catch (e) {
-            // expect
-            assert(
-                e.errorLogs[0].includes(
+            err = e;
+        }
+
+        // expect: the commission cap is now enforced while creating the
+        // ValidatorPayoutConfig, which supplies the TDA's payout terms.
+        assert(err !== undefined, "expected exception to be thrown");
+        assert(
+            err.errorLogs?.some((log: string) =>
+                log.includes(
                     "Validator's commission basis points must be less than or equal to the Config account's max_validator_commission_bps.",
                 ),
-            );
-        }
+            ),
+            "unexpected error: " + err,
+        );
     });
 
     it("#close_tip_distribution_account happy path", async () => {
@@ -1296,14 +1313,45 @@ const setup_initTipDistributionAccount = async () => {
             tipDistribution.programId,
         );
 
+    const [validatorPayoutConfig] = validatorPayoutConfigPda(
+        validatorVoteAccount.publicKey,
+    );
+
     return {
         maxValidatorCommissionBps: config.maxValidatorCommissionBps,
         validatorIdentityKeypair,
         validatorVoteAccount,
         tipDistributionAccount,
+        validatorPayoutConfig,
         bump,
         epochInfo,
     };
+};
+
+// The TipDistributionAccount now sources its payout terms from a ValidatorPayoutConfig
+// PDA, which must already exist. The vote account's authorized withdrawer (the validator
+// identity, per setup above) bootstraps it.
+const call_initValidatorPayoutConfig = async ({
+                                                  merkleRootUploadAuthority,
+                                                  validatorCommissionBps,
+                                                  validatorIdentityKeypair,
+                                                  validatorVoteAccount,
+                                                  validatorPayoutConfig,
+                                              }) => {
+    return await tipDistribution.rpc.initializeValidatorPayoutConfigWithWithdrawer(
+        merkleRootUploadAuthority,
+        validatorCommissionBps,
+        {
+            accounts: {
+                config: configAccount,
+                validatorPayoutConfig,
+                validatorVoteAccount: validatorVoteAccount.publicKey,
+                authorizedWithdrawer: validatorIdentityKeypair.publicKey,
+                systemProgram: SystemProgram.programId,
+            },
+            signers: [validatorIdentityKeypair],
+        },
+    );
 };
 
 const call_initTipDistributionAccount = async ({
@@ -1316,8 +1364,27 @@ const call_initTipDistributionAccount = async ({
                                                    // The validator's vote account.
                                                    validatorVoteAccount,
                                                    tipDistributionAccount,
+                                                   validatorPayoutConfig = undefined,
                                                    bump,
                                                }) => {
+    if (!validatorPayoutConfig) {
+        [validatorPayoutConfig] = validatorPayoutConfigPda(
+            validatorVoteAccount.publicKey,
+        );
+    }
+
+    // The payout config holds the commission and upload authority, so it must be created
+    // first. Commission validation now happens here rather than on the TDA instruction.
+    if (!(await provider.connection.getAccountInfo(validatorPayoutConfig))) {
+        await call_initValidatorPayoutConfig({
+            merkleRootUploadAuthority,
+            validatorCommissionBps,
+            validatorIdentityKeypair,
+            validatorVoteAccount,
+            validatorPayoutConfig,
+        });
+    }
+
     return await tipDistribution.rpc.initializeTipDistributionAccount(
         merkleRootUploadAuthority,
         validatorCommissionBps,
@@ -1329,6 +1396,7 @@ const call_initTipDistributionAccount = async ({
                 signer: validatorIdentityKeypair.publicKey,
                 validatorVoteAccount: validatorVoteAccount.publicKey,
                 tipDistributionAccount,
+                validatorPayoutConfig,
             },
             signers: [validatorIdentityKeypair],
         },

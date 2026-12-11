@@ -66,6 +66,7 @@ pub struct InitializeTipDistributionAccountAccounts {
     pub system_program: Pubkey,
     pub tip_distribution_account: Pubkey,
     pub validator_vote_account: Pubkey,
+    pub validator_payout_config: Pubkey,
 }
 pub fn initialize_tip_distribution_account_ix(
     program_id: Pubkey,
@@ -83,6 +84,7 @@ pub fn initialize_tip_distribution_account_ix(
         tip_distribution_account,
         system_program,
         validator_vote_account,
+        validator_payout_config,
         signer,
     } = accounts;
 
@@ -100,6 +102,7 @@ pub fn initialize_tip_distribution_account_ix(
             system_program,
             tip_distribution_account,
             validator_vote_account,
+            validator_payout_config,
         }
         .to_account_metas(None),
     }
