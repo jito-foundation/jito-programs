@@ -7,9 +7,10 @@ mod tests {
         AccountDeserialize, Discriminator, InstructionData, ToAccountMetas,
     };
     use jito_tip_payment::{
-        Config, InitBumps, TipPaymentAccount, TipPaymentError, CONFIG_ACCOUNT_SEED,
-        TIP_ACCOUNT_SEED_0, TIP_ACCOUNT_SEED_1, TIP_ACCOUNT_SEED_2, TIP_ACCOUNT_SEED_3,
-        TIP_ACCOUNT_SEED_4, TIP_ACCOUNT_SEED_5, TIP_ACCOUNT_SEED_6, TIP_ACCOUNT_SEED_7,
+        Config, InitBumps, TipPaymentAccount, TipPaymentError, ALLOWED_BLOCK_BUILDERS,
+        CONFIG_ACCOUNT_SEED, TIP_ACCOUNT_SEED_0, TIP_ACCOUNT_SEED_1, TIP_ACCOUNT_SEED_2,
+        TIP_ACCOUNT_SEED_3, TIP_ACCOUNT_SEED_4, TIP_ACCOUNT_SEED_5, TIP_ACCOUNT_SEED_6,
+        TIP_ACCOUNT_SEED_7,
     };
     use solana_commitment_config::CommitmentLevel;
     use solana_program_test::{BanksClient, ProgramTest, ProgramTestContext};
@@ -65,6 +66,156 @@ mod tests {
 
     fn get_config_pda() -> (Pubkey, u8) {
         Pubkey::find_program_address(&[CONFIG_ACCOUNT_SEED], &&jito_tip_payment::id())
+    }
+
+    fn seeded_config(
+        tip_receiver: Pubkey,
+        block_builder: Pubkey,
+        block_builder_commission_pct: u64,
+    ) -> Config {
+        let tip_pdas = get_tip_pdas();
+        Config {
+            tip_receiver,
+            block_builder,
+            block_builder_commission_pct,
+            bumps: InitBumps {
+                config: get_config_pda().1,
+                tip_payment_account_0: tip_pdas[0].1,
+                tip_payment_account_1: tip_pdas[1].1,
+                tip_payment_account_2: tip_pdas[2].1,
+                tip_payment_account_3: tip_pdas[3].1,
+                tip_payment_account_4: tip_pdas[4].1,
+                tip_payment_account_5: tip_pdas[5].1,
+                tip_payment_account_6: tip_pdas[6].1,
+                tip_payment_account_7: tip_pdas[7].1,
+            },
+        }
+    }
+
+    fn change_block_builder_ix(
+        tip_receiver: Pubkey,
+        old_block_builder: Pubkey,
+        new_block_builder: Pubkey,
+        block_builder_commission: u64,
+        signer: Pubkey,
+    ) -> Instruction {
+        let tip_pdas = get_tip_pdas();
+        Instruction {
+            program_id: jito_tip_payment::id(),
+            data: jito_tip_payment::instruction::ChangeBlockBuilder {
+                block_builder_commission,
+            }
+            .data(),
+            accounts: jito_tip_payment::accounts::ChangeBlockBuilder {
+                config: get_config_pda().0,
+                tip_receiver,
+                old_block_builder,
+                new_block_builder,
+                tip_payment_account_0: tip_pdas[0].0,
+                tip_payment_account_1: tip_pdas[1].0,
+                tip_payment_account_2: tip_pdas[2].0,
+                tip_payment_account_3: tip_pdas[3].0,
+                tip_payment_account_4: tip_pdas[4].0,
+                tip_payment_account_5: tip_pdas[5].0,
+                tip_payment_account_6: tip_pdas[6].0,
+                tip_payment_account_7: tip_pdas[7].0,
+                signer,
+            }
+            .to_account_metas(None),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_change_block_builder_allowlist() {
+        let ProgramTestContext {
+            mut banks_client,
+            last_blockhash,
+            payer,
+            ..
+        } = get_test(&[]).await;
+        initialize_program(&mut banks_client, &payer, last_blockhash).await;
+
+        let (builder, allowed_commission) = ALLOWED_BLOCK_BUILDERS[0];
+
+        for new_block_builder in [payer.pubkey(), Pubkey::new_unique()] {
+            for commission in [allowed_commission, 100] {
+                let tx = Transaction::new_signed_with_payer(
+                    &[change_block_builder_ix(
+                        payer.pubkey(),
+                        payer.pubkey(),
+                        new_block_builder,
+                        commission,
+                        payer.pubkey(),
+                    )],
+                    Some(&payer.pubkey()),
+                    &[&payer],
+                    last_blockhash,
+                );
+                let err = banks_client.process_transaction(tx).await.unwrap_err();
+                assert_eq!(
+                    err.unwrap(),
+                    TransactionError::InstructionError(
+                        0,
+                        InstructionError::Custom(
+                            ERROR_CODE_OFFSET + TipPaymentError::InvalidBlockBuilder as u32
+                        )
+                    )
+                );
+            }
+        }
+
+        for commission in [0, 2, 4, 100] {
+            let tx = Transaction::new_signed_with_payer(
+                &[change_block_builder_ix(
+                    payer.pubkey(),
+                    payer.pubkey(),
+                    builder,
+                    commission,
+                    payer.pubkey(),
+                )],
+                Some(&payer.pubkey()),
+                &[&payer],
+                last_blockhash,
+            );
+            let err = banks_client.process_transaction(tx).await.unwrap_err();
+            assert_eq!(
+                err.unwrap(),
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::Custom(
+                        ERROR_CODE_OFFSET + TipPaymentError::InvalidFee as u32
+                    )
+                )
+            );
+        }
+
+        banks_client
+            .process_transaction_with_commitment(
+                Transaction::new_signed_with_payer(
+                    &[change_block_builder_ix(
+                        payer.pubkey(),
+                        payer.pubkey(),
+                        builder,
+                        allowed_commission,
+                        payer.pubkey(),
+                    )],
+                    Some(&payer.pubkey()),
+                    &[&payer],
+                    last_blockhash,
+                ),
+                CommitmentLevel::Processed,
+            )
+            .await
+            .unwrap();
+
+        let config = banks_client
+            .get_account_with_commitment(get_config_pda().0, CommitmentLevel::Processed)
+            .await
+            .unwrap()
+            .unwrap();
+        let config = Config::try_deserialize(&mut config.data()).unwrap();
+        assert_eq!(config.block_builder, builder);
+        assert_eq!(config.block_builder_commission_pct, allowed_commission);
     }
 
     async fn initialize_program(banks_client: &mut BanksClient, payer: &Keypair, blockhash: Hash) {
@@ -718,54 +869,30 @@ mod tests {
 
     #[tokio::test]
     async fn test_change_block_builder_below_rent_exempt_block_builder_ok() {
+        let tip_receiver = Pubkey::new_unique();
+        let old_block_builder = Pubkey::new_unique();
+        let initial_accounts =
+            get_initial_accounts(seeded_config(tip_receiver, old_block_builder, 100));
         let ProgramTestContext {
-            mut banks_client,
+            banks_client,
             last_blockhash,
             payer,
             ..
-        } = get_test(&[]).await;
-        initialize_program(&mut banks_client, &payer, last_blockhash).await;
+        } = get_test(&initial_accounts).await;
 
         let config_pda = get_config_pda();
         let tip_pdas = get_tip_pdas();
 
-        // sets the block builder commission to 100%, which takes effect AFTER the instruction is
-        // processed
-        let new_block_builder_1 = Pubkey::new_unique();
-        let set_block_builder_commission = Instruction {
-            program_id: jito_tip_payment::id(),
-            data: jito_tip_payment::instruction::ChangeBlockBuilder {
-                block_builder_commission: 100,
-            }
-            .data(),
-            accounts: jito_tip_payment::accounts::ChangeBlockBuilder {
-                config: config_pda.0,
-                tip_receiver: payer.pubkey(),
-                old_block_builder: payer.pubkey(),
-                new_block_builder: new_block_builder_1,
-                tip_payment_account_0: tip_pdas[0].0,
-                tip_payment_account_1: tip_pdas[1].0,
-                tip_payment_account_2: tip_pdas[2].0,
-                tip_payment_account_3: tip_pdas[3].0,
-                tip_payment_account_4: tip_pdas[4].0,
-                tip_payment_account_5: tip_pdas[5].0,
-                tip_payment_account_6: tip_pdas[6].0,
-                tip_payment_account_7: tip_pdas[7].0,
-                signer: payer.pubkey(),
-            }
-            .to_account_metas(None),
-        };
-        let tx = Transaction::new_signed_with_payer(
-            &[
-                set_block_builder_commission,
-                transfer(&payer.pubkey(), &tip_pdas[1].0, 1),
-            ],
-            Some(&payer.pubkey()),
-            &[&payer],
-            last_blockhash,
-        );
         banks_client
-            .process_transaction_with_commitment(tx, CommitmentLevel::Processed)
+            .process_transaction_with_commitment(
+                Transaction::new_signed_with_payer(
+                    &[transfer(&payer.pubkey(), &tip_pdas[1].0, 1)],
+                    Some(&payer.pubkey()),
+                    &[&payer],
+                    last_blockhash,
+                ),
+                CommitmentLevel::Processed,
+            )
             .await
             .unwrap();
 
@@ -781,34 +908,15 @@ mod tests {
             );
         }
 
-        let new_block_builder_2 = Pubkey::new_unique();
-        let change_block_builder_ix = Instruction {
-            program_id: jito_tip_payment::id(),
-            data: jito_tip_payment::instruction::ChangeBlockBuilder {
-                block_builder_commission: 100,
-            }
-            .data(),
-            accounts: jito_tip_payment::accounts::ChangeBlockBuilder {
-                config: config_pda.0,
-                tip_receiver: payer.pubkey(),
-                old_block_builder: new_block_builder_1,
-                new_block_builder: new_block_builder_2,
-                tip_payment_account_0: tip_pdas[0].0,
-                tip_payment_account_1: tip_pdas[1].0,
-                tip_payment_account_2: tip_pdas[2].0,
-                tip_payment_account_3: tip_pdas[3].0,
-                tip_payment_account_4: tip_pdas[4].0,
-                tip_payment_account_5: tip_pdas[5].0,
-                tip_payment_account_6: tip_pdas[6].0,
-                tip_payment_account_7: tip_pdas[7].0,
-                signer: payer.pubkey(),
-            }
-            .to_account_metas(None),
-        };
-
-        // send some lamports to a tip account then try to change the block builder account
+        let (new_block_builder, commission) = ALLOWED_BLOCK_BUILDERS[0];
         let tx = Transaction::new_signed_with_payer(
-            &[change_block_builder_ix],
+            &[change_block_builder_ix(
+                tip_receiver,
+                old_block_builder,
+                new_block_builder,
+                commission,
+                payer.pubkey(),
+            )],
             Some(&payer.pubkey()),
             &[&payer],
             last_blockhash,
@@ -825,16 +933,16 @@ mod tests {
             .unwrap();
         let config_account_after =
             Config::try_deserialize(&mut config_account_after.data()).unwrap();
-        assert_eq!(config_account_after.block_builder, new_block_builder_2);
+        assert_eq!(config_account_after.block_builder, new_block_builder);
 
         // assert nothing transferred
         assert!(banks_client
-            .get_account_with_commitment(new_block_builder_1, CommitmentLevel::Processed)
+            .get_account_with_commitment(old_block_builder, CommitmentLevel::Processed)
             .await
             .unwrap()
             .is_none());
         assert!(banks_client
-            .get_account_with_commitment(new_block_builder_2, CommitmentLevel::Processed)
+            .get_account_with_commitment(new_block_builder, CommitmentLevel::Processed)
             .await
             .unwrap()
             .is_none());
@@ -929,14 +1037,14 @@ mod tests {
                     &[Instruction {
                         program_id: jito_tip_payment::id(),
                         data: jito_tip_payment::instruction::ChangeBlockBuilder {
-                            block_builder_commission: 0,
+                            block_builder_commission: ALLOWED_BLOCK_BUILDERS[0].1,
                         }
                         .data(),
                         accounts: jito_tip_payment::accounts::ChangeBlockBuilder {
                             config: config_pda.0,
                             tip_receiver: new_tip_receiver,
                             old_block_builder: payer.pubkey(),
-                            new_block_builder: Pubkey::new_unique(),
+                            new_block_builder: ALLOWED_BLOCK_BUILDERS[0].0,
                             tip_payment_account_0: tip_pdas[0].0,
                             tip_payment_account_1: tip_pdas[1].0,
                             tip_payment_account_2: tip_pdas[2].0,
@@ -1112,48 +1220,24 @@ mod tests {
 
     #[tokio::test]
     async fn test_change_tip_receiver_below_rent_exempt_block_builder() {
+        let tip_receiver = Pubkey::new_unique();
+        let new_block_builder = Pubkey::new_unique();
+        let initial_accounts =
+            get_initial_accounts(seeded_config(tip_receiver, new_block_builder, 100));
         let ProgramTestContext {
-            mut banks_client,
+            banks_client,
             last_blockhash,
             payer,
             ..
-        } = get_test(&[]).await;
-        initialize_program(&mut banks_client, &payer, last_blockhash).await;
+        } = get_test(&initial_accounts).await;
 
         let config_pda = get_config_pda();
         let tip_pdas = get_tip_pdas();
 
-        // set the tip receiver and transfer 1 lamport to the tip pda 1
-        let new_block_builder = Pubkey::new_unique();
         banks_client
             .process_transaction_with_commitment(
                 Transaction::new_signed_with_payer(
-                    &[
-                        Instruction {
-                            program_id: jito_tip_payment::id(),
-                            data: jito_tip_payment::instruction::ChangeBlockBuilder {
-                                block_builder_commission: 100,
-                            }
-                            .data(),
-                            accounts: jito_tip_payment::accounts::ChangeBlockBuilder {
-                                config: config_pda.0,
-                                tip_receiver: payer.pubkey(),
-                                old_block_builder: payer.pubkey(),
-                                new_block_builder,
-                                tip_payment_account_0: tip_pdas[0].0,
-                                tip_payment_account_1: tip_pdas[1].0,
-                                tip_payment_account_2: tip_pdas[2].0,
-                                tip_payment_account_3: tip_pdas[3].0,
-                                tip_payment_account_4: tip_pdas[4].0,
-                                tip_payment_account_5: tip_pdas[5].0,
-                                tip_payment_account_6: tip_pdas[6].0,
-                                tip_payment_account_7: tip_pdas[7].0,
-                                signer: payer.pubkey(),
-                            }
-                            .to_account_metas(None),
-                        },
-                        transfer(&payer.pubkey(), &tip_pdas[1].0, 1),
-                    ],
+                    &[transfer(&payer.pubkey(), &tip_pdas[1].0, 1)],
                     Some(&payer.pubkey()),
                     &[&payer],
                     last_blockhash,
@@ -1183,7 +1267,7 @@ mod tests {
                         data: jito_tip_payment::instruction::ChangeTipReceiver {}.data(),
                         accounts: jito_tip_payment::accounts::ChangeTipReceiver {
                             config: config_pda.0,
-                            old_tip_receiver: payer.pubkey(),
+                            old_tip_receiver: tip_receiver,
                             new_tip_receiver: Pubkey::new_unique(),
                             block_builder: new_block_builder,
                             tip_payment_account_0: tip_pdas[0].0,
@@ -1207,7 +1291,7 @@ mod tests {
             .await
             .unwrap();
 
-        // assert nothing transferred to the new tip receiver
+        // assert nothing transferred to the block builder
         assert!(banks_client
             .get_account_with_commitment(new_block_builder, CommitmentLevel::Processed)
             .await
@@ -1238,53 +1322,31 @@ mod tests {
 
     #[tokio::test]
     async fn test_fees_bias_tip_receiver() {
+        let new_block_builder = Pubkey::new_unique();
+        let new_tip_receiver = Pubkey::new_unique();
+        let initial_accounts =
+            get_initial_accounts(seeded_config(new_tip_receiver, new_block_builder, 50));
         let ProgramTestContext {
-            mut banks_client,
+            banks_client,
             last_blockhash,
             payer,
             ..
-        } = get_test(&[]).await;
-        initialize_program(&mut banks_client, &payer, last_blockhash).await;
+        } = get_test(&initial_accounts).await;
 
         let config_pda = get_config_pda();
         let tip_pdas = get_tip_pdas();
 
-        // set the tip receiver and transfer 1 lamport to the tip pda 1
-        let new_block_builder = Pubkey::new_unique();
-        let new_tip_receiver = Pubkey::new_unique();
         banks_client
             .process_transaction_with_commitment(
                 Transaction::new_signed_with_payer(
                     &[
-                        Instruction {
-                            program_id: jito_tip_payment::id(),
-                            data: jito_tip_payment::instruction::ChangeBlockBuilder {
-                                block_builder_commission: 50,
-                            }
-                            .data(),
-                            accounts: jito_tip_payment::accounts::ChangeBlockBuilder {
-                                config: config_pda.0,
-                                tip_receiver: payer.pubkey(),
-                                old_block_builder: payer.pubkey(),
-                                new_block_builder,
-                                tip_payment_account_0: tip_pdas[0].0,
-                                tip_payment_account_1: tip_pdas[1].0,
-                                tip_payment_account_2: tip_pdas[2].0,
-                                tip_payment_account_3: tip_pdas[3].0,
-                                tip_payment_account_4: tip_pdas[4].0,
-                                tip_payment_account_5: tip_pdas[5].0,
-                                tip_payment_account_6: tip_pdas[6].0,
-                                tip_payment_account_7: tip_pdas[7].0,
-                                signer: payer.pubkey(),
-                            }
-                            .to_account_metas(None),
-                        },
+                        transfer(&payer.pubkey(), &tip_pdas[1].0, 333_333_333),
                         Instruction {
                             program_id: jito_tip_payment::id(),
                             data: jito_tip_payment::instruction::ChangeTipReceiver {}.data(),
                             accounts: jito_tip_payment::accounts::ChangeTipReceiver {
                                 config: config_pda.0,
-                                old_tip_receiver: payer.pubkey(),
+                                old_tip_receiver: new_tip_receiver,
                                 new_tip_receiver,
                                 block_builder: new_block_builder,
                                 tip_payment_account_0: tip_pdas[0].0,
@@ -1299,40 +1361,7 @@ mod tests {
                             }
                             .to_account_metas(None),
                         },
-                        transfer(&payer.pubkey(), &tip_pdas[1].0, 333_333_333),
                     ],
-                    Some(&payer.pubkey()),
-                    &[&payer],
-                    last_blockhash,
-                ),
-                CommitmentLevel::Processed,
-            )
-            .await
-            .unwrap();
-
-        banks_client
-            .process_transaction_with_commitment(
-                Transaction::new_signed_with_payer(
-                    &[Instruction {
-                        program_id: jito_tip_payment::id(),
-                        data: jito_tip_payment::instruction::ChangeTipReceiver {}.data(),
-                        accounts: jito_tip_payment::accounts::ChangeTipReceiver {
-                            config: config_pda.0,
-                            old_tip_receiver: new_tip_receiver,
-                            new_tip_receiver,
-                            block_builder: new_block_builder,
-                            tip_payment_account_0: tip_pdas[0].0,
-                            tip_payment_account_1: tip_pdas[1].0,
-                            tip_payment_account_2: tip_pdas[2].0,
-                            tip_payment_account_3: tip_pdas[3].0,
-                            tip_payment_account_4: tip_pdas[4].0,
-                            tip_payment_account_5: tip_pdas[5].0,
-                            tip_payment_account_6: tip_pdas[6].0,
-                            tip_payment_account_7: tip_pdas[7].0,
-                            signer: payer.pubkey(),
-                        }
-                        .to_account_metas(None),
-                    }],
                     Some(&payer.pubkey()),
                     &[&payer],
                     last_blockhash,
@@ -1674,14 +1703,14 @@ mod tests {
                         Instruction {
                             program_id: jito_tip_payment::id(),
                             data: jito_tip_payment::instruction::ChangeBlockBuilder {
-                                block_builder_commission: 50,
+                                block_builder_commission: ALLOWED_BLOCK_BUILDERS[0].1,
                             }
                             .data(),
                             accounts: jito_tip_payment::accounts::ChangeBlockBuilder {
                                 config: config_pubkey,
                                 tip_receiver: jito_tip_distribution::id(),
                                 old_block_builder: block_builder.pubkey(),
-                                new_block_builder: Pubkey::new_unique(),
+                                new_block_builder: ALLOWED_BLOCK_BUILDERS[0].0,
                                 tip_payment_account_0: tip_pdas[0].0,
                                 tip_payment_account_1: tip_pdas[1].0,
                                 tip_payment_account_2: tip_pdas[2].0,
@@ -1758,14 +1787,14 @@ mod tests {
                         Instruction {
                             program_id: jito_tip_payment::id(),
                             data: jito_tip_payment::instruction::ChangeBlockBuilder {
-                                block_builder_commission: 50,
+                                block_builder_commission: ALLOWED_BLOCK_BUILDERS[0].1,
                             }
                             .data(),
                             accounts: jito_tip_payment::accounts::ChangeBlockBuilder {
                                 config: config_pubkey,
                                 tip_receiver: tip_receiver.pubkey(),
                                 old_block_builder: jito_tip_distribution::id(),
-                                new_block_builder: Pubkey::new_unique(),
+                                new_block_builder: ALLOWED_BLOCK_BUILDERS[0].0,
                                 tip_payment_account_0: tip_pdas[0].0,
                                 tip_payment_account_1: tip_pdas[1].0,
                                 tip_payment_account_2: tip_pdas[2].0,
