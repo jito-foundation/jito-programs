@@ -141,6 +141,56 @@ describe("tests tip_distribution", () => {
         assertDistributionAccount(actual, expected);
     });
 
+    it("#init_tip_distribution_account works without a ValidatorPayoutConfig", async () => {
+        // given: a validator running a client that predates the payout config, so it sends
+        // the original account list and supplies the payout terms as instruction args.
+        const {
+            validatorVoteAccount,
+            validatorIdentityKeypair,
+            maxValidatorCommissionBps: validatorCommissionBps,
+            tipDistributionAccount,
+            epochInfo,
+            bump,
+        } = await setup_initTipDistributionAccount();
+
+        // then
+        try {
+            await call_initTipDistributionAccount({
+                merkleRootUploadAuthority: validatorVoteAccount.publicKey,
+                validatorCommissionBps,
+                config: configAccount,
+                systemProgram: SystemProgram.programId,
+                validatorVoteAccount,
+                validatorIdentityKeypair,
+                tipDistributionAccount,
+                skipPayoutConfig: true,
+                bump,
+            });
+        } catch (e) {
+            assert.fail("unexpected error: " + e);
+        }
+
+        // expect: the args supplied the payout terms, and no payout config was created.
+        const actual = await tipDistribution.account.tipDistributionAccount.fetch(
+            tipDistributionAccount,
+        );
+        assertDistributionAccount(actual, {
+            validatorVoteAccount: validatorVoteAccount.publicKey,
+            epochCreatedAt: epochInfo.epoch,
+            merkleRoot: undefined,
+            merkleRootUploadAuthority: validatorVoteAccount.publicKey,
+            validatorCommissionBps,
+        });
+
+        const [validatorPayoutConfig] = validatorPayoutConfigPda(
+            validatorVoteAccount.publicKey,
+        );
+        assert(
+            (await provider.connection.getAccountInfo(validatorPayoutConfig)) === null,
+            "expected no ValidatorPayoutConfig to be created",
+        );
+    });
+
     it("#init_tip_distribution_account fails with [ErrorCode::InvalidValidatorCommissionFeeBps]", async () => {
         // given
         const {
@@ -1365,24 +1415,34 @@ const call_initTipDistributionAccount = async ({
                                                    validatorVoteAccount,
                                                    tipDistributionAccount,
                                                    validatorPayoutConfig = undefined,
+                                                   // Set for validators running a client that
+                                                   // predates the payout config. The account is
+                                                   // omitted (signalled to Anchor by passing the
+                                                   // program ID) and the instruction args supply
+                                                   // the payout terms, as they did before.
+                                                   skipPayoutConfig = false,
                                                    bump,
                                                }) => {
-    if (!validatorPayoutConfig) {
-        [validatorPayoutConfig] = validatorPayoutConfigPda(
-            validatorVoteAccount.publicKey,
-        );
-    }
+    if (skipPayoutConfig) {
+        validatorPayoutConfig = tipDistribution.programId;
+    } else {
+        if (!validatorPayoutConfig) {
+            [validatorPayoutConfig] = validatorPayoutConfigPda(
+                validatorVoteAccount.publicKey,
+            );
+        }
 
-    // The payout config holds the commission and upload authority, so it must be created
-    // first. Commission validation now happens here rather than on the TDA instruction.
-    if (!(await provider.connection.getAccountInfo(validatorPayoutConfig))) {
-        await call_initValidatorPayoutConfig({
-            merkleRootUploadAuthority,
-            validatorCommissionBps,
-            validatorIdentityKeypair,
-            validatorVoteAccount,
-            validatorPayoutConfig,
-        });
+        // The payout config holds the commission and upload authority, so it must be created
+        // first. Commission validation now happens here rather than on the TDA instruction.
+        if (!(await provider.connection.getAccountInfo(validatorPayoutConfig))) {
+            await call_initValidatorPayoutConfig({
+                merkleRootUploadAuthority,
+                validatorCommissionBps,
+                validatorIdentityKeypair,
+                validatorVoteAccount,
+                validatorPayoutConfig,
+            });
+        }
     }
 
     return await tipDistribution.rpc.initializeTipDistributionAccount(

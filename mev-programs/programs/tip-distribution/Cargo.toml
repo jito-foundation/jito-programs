@@ -25,7 +25,9 @@ anchor-debug = ["anchor-lang/anchor-debug"]
 mainnet = []
 
 [dependencies]
-anchor-lang = { workspace = true }
+# `allow-missing-optionals` lets clients that predate `validator_payout_config` omit that
+# trailing optional account instead of failing with `AccountNotEnoughKeys`.
+anchor-lang = { workspace = true, features = ["allow-missing-optionals"] }
 jito-programs-vote-state = { workspace = true }
 solana-program = { workspace = true }
 solana-security-txt = { workspace = true }
