@@ -2,7 +2,7 @@ use std::{path::PathBuf, str::FromStr};
 
 use anchor_lang::{prelude::Pubkey, system_program, AccountDeserialize};
 use anyhow::anyhow;
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use jito_tip_distribution::state::{
     ClaimStatus, Config, TipDistributionAccount, ValidatorPayoutConfig,
 };
@@ -120,43 +120,32 @@ enum Commands {
     /// Initialize a validator payout config with caller-supplied settings, signed by the vote
     /// account's authorized withdrawer. Use this to bootstrap a validator that has no tip
     /// distribution account to copy from.
-    InitializeValidatorPayoutConfigWithWithdrawer {
-        /// Path to the vote account's authorized withdrawer keypair. Also pays the rent.
-        #[arg(long)]
-        withdrawer_keypair_path: PathBuf,
-
-        /// Validator vote account pubkey
-        #[arg(long)]
-        vote_account: Pubkey,
-
-        /// Merkle root upload authority pubkey
-        #[arg(long)]
-        merkle_root_upload_authority: Pubkey,
-
-        /// Validator commission BPS. Must be <= the Config's max_validator_commission_bps
-        #[arg(long)]
-        validator_commission_bps: u16,
-    },
+    InitializeValidatorPayoutConfigWithWithdrawer(WithdrawerPayoutConfigArgs),
 
     /// Update an existing validator payout config. Only the vote account's authorized
     /// withdrawer may do this.
-    UpdateValidatorPayoutConfig {
-        /// Path to the vote account's authorized withdrawer keypair
-        #[arg(long)]
-        withdrawer_keypair_path: PathBuf,
+    UpdateValidatorPayoutConfig(WithdrawerPayoutConfigArgs),
+}
 
-        /// Validator vote account pubkey
-        #[arg(long)]
-        vote_account: Pubkey,
+/// Arguments shared by the withdrawer-signed payout config instructions.
+#[derive(Args)]
+struct WithdrawerPayoutConfigArgs {
+    /// Path to the vote account's authorized withdrawer keypair. Also pays the rent when
+    /// initializing.
+    #[arg(long)]
+    withdrawer_keypair_path: PathBuf,
 
-        /// Merkle root upload authority pubkey
-        #[arg(long)]
-        merkle_root_upload_authority: Pubkey,
+    /// Validator vote account pubkey
+    #[arg(long)]
+    vote_account: Pubkey,
 
-        /// Validator commission BPS. Must be <= the Config's max_validator_commission_bps
-        #[arg(long)]
-        validator_commission_bps: u16,
-    },
+    /// Merkle root upload authority pubkey
+    #[arg(long)]
+    merkle_root_upload_authority: Pubkey,
+
+    /// Validator commission BPS. Must be <= the Config's max_validator_commission_bps
+    #[arg(long)]
+    validator_commission_bps: u16,
 }
 
 /// Finds the [TipDistributionAccount] the permissionless initialize path can copy from.
@@ -397,12 +386,12 @@ fn main() -> anyhow::Result<()> {
             println!("Transaction Signature: {}", signature);
         }
 
-        Commands::InitializeValidatorPayoutConfigWithWithdrawer {
+        Commands::InitializeValidatorPayoutConfigWithWithdrawer(WithdrawerPayoutConfigArgs {
             withdrawer_keypair_path,
             vote_account,
             merkle_root_upload_authority,
             validator_commission_bps,
-        } => {
+        }) => {
             let withdrawer_keypair = read_keypair_file(&withdrawer_keypair_path)
                 .expect("Failed to read withdrawer keypair file");
 
@@ -436,12 +425,12 @@ fn main() -> anyhow::Result<()> {
             println!("Transaction Signature: {}", signature);
         }
 
-        Commands::UpdateValidatorPayoutConfig {
+        Commands::UpdateValidatorPayoutConfig(WithdrawerPayoutConfigArgs {
             withdrawer_keypair_path,
             vote_account,
             merkle_root_upload_authority,
             validator_commission_bps,
-        } => {
+        }) => {
             let withdrawer_keypair = read_keypair_file(&withdrawer_keypair_path)
                 .expect("Failed to read withdrawer keypair file");
 
