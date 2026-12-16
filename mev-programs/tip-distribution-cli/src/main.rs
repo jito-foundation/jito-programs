@@ -161,29 +161,22 @@ fn resolve_source_tip_distribution_account(
 ) -> anyhow::Result<(Pubkey, u64)> {
     let current_epoch = client.get_epoch_info()?.epoch;
 
-    let candidates = match current_epoch.checked_sub(1) {
-        Some(previous_epoch) => vec![current_epoch, previous_epoch],
-        None => vec![current_epoch],
-    };
-
-    for epoch in &candidates {
+    for epoch in (current_epoch.saturating_sub(1)..=current_epoch).rev() {
         let (tip_dist_pda, _) =
-            derive_tip_distribution_account_address(program_id, vote_pubkey, *epoch);
+            derive_tip_distribution_account_address(program_id, vote_pubkey, epoch);
 
         if client
             .get_account_with_commitment(&tip_dist_pda, client.commitment())?
             .value
             .is_some_and(|account| account.owner == *program_id)
         {
-            return Ok((tip_dist_pda, *epoch));
+            return Ok((tip_dist_pda, epoch));
         }
     }
 
     Err(anyhow!(
-        "No tip distribution account found for vote account {} in epochs {:?}. \
-         Use initialize-validator-payout-config-with-withdrawer instead.",
-        vote_pubkey,
-        candidates
+        "No tip distribution account found for vote account {vote_pubkey} in epoch {current_epoch} or the one before. \
+         Use initialize-validator-payout-config-with-withdrawer instead."
     ))
 }
 
