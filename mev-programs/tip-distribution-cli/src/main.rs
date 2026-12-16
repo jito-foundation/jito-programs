@@ -138,10 +138,14 @@ enum Commands {
 /// Arguments shared by the withdrawer-signed payout config instructions.
 #[derive(Args)]
 struct WithdrawerPayoutConfigArgs {
-    /// Path to the vote account's authorized withdrawer keypair. Also pays the rent when
-    /// initializing.
+    /// Path to the vote account's authorized withdrawer keypair. Also funds the new account's
+    /// rent when initializing.
     #[arg(long)]
     withdrawer_keypair_path: PathBuf,
+
+    /// Path to a keypair that pays the transaction fee
+    #[arg(long)]
+    fee_payer_keypair_path: Option<PathBuf>,
 
     /// Validator vote account pubkey
     #[arg(long)]
@@ -164,16 +168,27 @@ fn read_keypair(path: &Path) -> anyhow::Result<Keypair> {
         .map_err(|e| anyhow!("Failed to read keypair file {}: {e}", path.display()))
 }
 
-/// Signs `instruction` with `signer` as both fee payer and sole signer, then sends and confirms.
+/// Signs `instruction` with `fee_payer` plus any `additional_signers`, then sends and confirms.
+///
+/// A signer that is also the fee payer is dropped from `additional_signers`, since the message
+/// has a single slot for it and signing the same slot twice is redundant.
 fn send_instruction(
     client: &RpcClient,
     instruction: Instruction,
-    signer: &Keypair,
+    fee_payer: &Keypair,
+    additional_signers: &[&Keypair],
 ) -> anyhow::Result<()> {
+    let mut signers = vec![fee_payer];
+    signers.extend(
+        additional_signers
+            .iter()
+            .filter(|signer| signer.pubkey() != fee_payer.pubkey()),
+    );
+
     let transaction = Transaction::new_signed_with_payer(
         &[instruction],
-        Some(&signer.pubkey()),
-        &[signer],
+        Some(&fee_payer.pubkey()),
+        &signers,
         client.get_latest_blockhash()?,
     );
 
@@ -403,11 +418,12 @@ fn main() -> anyhow::Result<()> {
                 },
             );
 
-            send_instruction(&client, instruction, &payer_keypair)?;
+            send_instruction(&client, instruction, &payer_keypair, &[])?;
         }
 
         Commands::InitializeValidatorPayoutConfigWithWithdrawer(WithdrawerPayoutConfigArgs {
             withdrawer_keypair_path,
+            fee_payer_keypair_path,
             vote_account,
             merkle_root_upload_authority,
             validator_commission_bps,
@@ -420,6 +436,10 @@ fn main() -> anyhow::Result<()> {
             })?;
 
             let withdrawer_keypair = read_keypair(&withdrawer_keypair_path)?;
+            let fee_payer_keypair = match &fee_payer_keypair_path {
+                Some(path) => Some(read_keypair(path)?),
+                None => None,
+            };
 
             let (config_pda, _) = derive_config_account_address(&program_id);
             let (payout_config_pda, _) =
@@ -441,16 +461,26 @@ fn main() -> anyhow::Result<()> {
                 },
             );
 
-            send_instruction(&client, instruction, &withdrawer_keypair)?;
+            send_instruction(
+                &client,
+                instruction,
+                fee_payer_keypair.as_ref().unwrap_or(&withdrawer_keypair),
+                &[&withdrawer_keypair],
+            )?;
         }
 
         Commands::UpdateValidatorPayoutConfig(WithdrawerPayoutConfigArgs {
             withdrawer_keypair_path,
+            fee_payer_keypair_path,
             vote_account,
             merkle_root_upload_authority,
             validator_commission_bps,
         }) => {
             let withdrawer_keypair = read_keypair(&withdrawer_keypair_path)?;
+            let fee_payer_keypair = match &fee_payer_keypair_path {
+                Some(path) => Some(read_keypair(path)?),
+                None => None,
+            };
 
             let (config_pda, _) = derive_config_account_address(&program_id);
             let (payout_config_pda, _) =
@@ -494,7 +524,12 @@ fn main() -> anyhow::Result<()> {
                 },
             );
 
-            send_instruction(&client, instruction, &withdrawer_keypair)?;
+            send_instruction(
+                &client,
+                instruction,
+                fee_payer_keypair.as_ref().unwrap_or(&withdrawer_keypair),
+                &[&withdrawer_keypair],
+            )?;
         }
     }
 
