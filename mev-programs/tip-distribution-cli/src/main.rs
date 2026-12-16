@@ -181,7 +181,7 @@ fn resolve_source_tip_distribution_account(
         if client
             .get_account_with_commitment(&tip_dist_pda, client.commitment())?
             .value
-            .is_some()
+            .is_some_and(|account| account.owner == *program_id)
         {
             return Ok((tip_dist_pda, *epoch));
         }
