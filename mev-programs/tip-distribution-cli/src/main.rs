@@ -18,7 +18,7 @@ use jito_tip_distribution_sdk::{
         UpdateValidatorPayoutConfigAccounts, UpdateValidatorPayoutConfigArgs,
     },
 };
-use solana_client::rpc_client::RpcClient;
+use solana_client::{rpc_client::RpcClient, rpc_config::CommitmentConfig};
 use solana_sdk::{
     signer::{keypair::read_keypair_file, Signer},
     transaction::Transaction,
@@ -192,7 +192,7 @@ fn main() -> anyhow::Result<()> {
 
     let program_id = Pubkey::from_str(&cli.program_id)?;
 
-    let client = RpcClient::new(cli.rpc_url);
+    let client = RpcClient::new_with_commitment(cli.rpc_url, CommitmentConfig::confirmed());
 
     match cli.command {
         Commands::GetConfig => {
