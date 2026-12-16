@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{path::PathBuf, str::FromStr};
 
 use anchor_lang::{prelude::Pubkey, system_program, AccountDeserialize};
 use anyhow::anyhow;
@@ -101,7 +101,7 @@ enum Commands {
     GetValidatorPayoutConfig {
         /// Validator vote account pubkey
         #[arg(long)]
-        vote_account: String,
+        vote_account: Pubkey,
     },
 
     /// Initialize a validator payout config, copying the settings from the validator's most
@@ -110,11 +110,11 @@ enum Commands {
     InitializeValidatorPayoutConfig {
         /// Path to the keypair paying for the new account's rent
         #[arg(long)]
-        payer_keypair_path: String,
+        payer_keypair_path: PathBuf,
 
         /// Validator vote account pubkey
         #[arg(long)]
-        vote_account: String,
+        vote_account: Pubkey,
     },
 
     /// Initialize a validator payout config with caller-supplied settings, signed by the vote
@@ -123,15 +123,15 @@ enum Commands {
     InitializeValidatorPayoutConfigWithWithdrawer {
         /// Path to the vote account's authorized withdrawer keypair. Also pays the rent.
         #[arg(long)]
-        withdrawer_keypair_path: String,
+        withdrawer_keypair_path: PathBuf,
 
         /// Validator vote account pubkey
         #[arg(long)]
-        vote_account: String,
+        vote_account: Pubkey,
 
         /// Merkle root upload authority pubkey
         #[arg(long)]
-        merkle_root_upload_authority: String,
+        merkle_root_upload_authority: Pubkey,
 
         /// Validator commission BPS. Must be <= the Config's max_validator_commission_bps
         #[arg(long)]
@@ -143,15 +143,15 @@ enum Commands {
     UpdateValidatorPayoutConfig {
         /// Path to the vote account's authorized withdrawer keypair
         #[arg(long)]
-        withdrawer_keypair_path: String,
+        withdrawer_keypair_path: PathBuf,
 
         /// Validator vote account pubkey
         #[arg(long)]
-        vote_account: String,
+        vote_account: Pubkey,
 
         /// Merkle root upload authority pubkey
         #[arg(long)]
-        merkle_root_upload_authority: String,
+        merkle_root_upload_authority: Pubkey,
 
         /// Validator commission BPS. Must be <= the Config's max_validator_commission_bps
         #[arg(long)]
@@ -335,9 +335,8 @@ fn main() -> anyhow::Result<()> {
         }
 
         Commands::GetValidatorPayoutConfig { vote_account } => {
-            let vote_pubkey = Pubkey::from_str(&vote_account)?;
             let (payout_config_pda, _) =
-                derive_validator_payout_config_address(&program_id, &vote_pubkey);
+                derive_validator_payout_config_address(&program_id, &vote_account);
             println!("Validator Payout Config Address: {}", payout_config_pda);
 
             let account_data = client.get_account(&payout_config_pda)?.data;
@@ -363,13 +362,12 @@ fn main() -> anyhow::Result<()> {
         } => {
             let payer_keypair =
                 read_keypair_file(&payer_keypair_path).expect("Failed to read payer keypair file");
-            let vote_pubkey = Pubkey::from_str(&vote_account)?;
 
             let (config_pda, _) = derive_config_account_address(&program_id);
             let (payout_config_pda, _) =
-                derive_validator_payout_config_address(&program_id, &vote_pubkey);
+                derive_validator_payout_config_address(&program_id, &vote_account);
             let (source_tip_dist_pda, source_epoch) =
-                resolve_source_tip_distribution_account(&client, &program_id, &vote_pubkey)?;
+                resolve_source_tip_distribution_account(&client, &program_id, &vote_account)?;
 
             println!("Validator Payout Config Address: {}", payout_config_pda);
             println!(
@@ -407,25 +405,22 @@ fn main() -> anyhow::Result<()> {
         } => {
             let withdrawer_keypair = read_keypair_file(&withdrawer_keypair_path)
                 .expect("Failed to read withdrawer keypair file");
-            let vote_pubkey = Pubkey::from_str(&vote_account)?;
-            let merkle_root_upload_authority_pubkey =
-                Pubkey::from_str(&merkle_root_upload_authority)?;
 
             let (config_pda, _) = derive_config_account_address(&program_id);
             let (payout_config_pda, _) =
-                derive_validator_payout_config_address(&program_id, &vote_pubkey);
+                derive_validator_payout_config_address(&program_id, &vote_account);
             println!("Validator Payout Config Address: {}", payout_config_pda);
 
             let instruction = initialize_validator_payout_config_with_withdrawer_ix(
                 program_id,
                 InitializeValidatorPayoutConfigWithWithdrawerArgs {
-                    merkle_root_upload_authority: merkle_root_upload_authority_pubkey,
+                    merkle_root_upload_authority,
                     validator_commission_bps,
                 },
                 InitializeValidatorPayoutConfigWithWithdrawerAccounts {
                     config: config_pda,
                     validator_payout_config: payout_config_pda,
-                    validator_vote_account: vote_pubkey,
+                    validator_vote_account: vote_account,
                     authorized_withdrawer: withdrawer_keypair.pubkey(),
                     system_program: system_program::ID,
                 },
@@ -449,25 +444,22 @@ fn main() -> anyhow::Result<()> {
         } => {
             let withdrawer_keypair = read_keypair_file(&withdrawer_keypair_path)
                 .expect("Failed to read withdrawer keypair file");
-            let vote_pubkey = Pubkey::from_str(&vote_account)?;
-            let merkle_root_upload_authority_pubkey =
-                Pubkey::from_str(&merkle_root_upload_authority)?;
 
             let (config_pda, _) = derive_config_account_address(&program_id);
             let (payout_config_pda, _) =
-                derive_validator_payout_config_address(&program_id, &vote_pubkey);
+                derive_validator_payout_config_address(&program_id, &vote_account);
             println!("Validator Payout Config Address: {}", payout_config_pda);
 
             let instruction = update_validator_payout_config_ix(
                 program_id,
                 UpdateValidatorPayoutConfigArgs {
-                    merkle_root_upload_authority: merkle_root_upload_authority_pubkey,
+                    merkle_root_upload_authority,
                     validator_commission_bps,
                 },
                 UpdateValidatorPayoutConfigAccounts {
                     config: config_pda,
                     validator_payout_config: payout_config_pda,
-                    validator_vote_account: vote_pubkey,
+                    validator_vote_account: vote_account,
                     authorized_withdrawer: withdrawer_keypair.pubkey(),
                 },
             );
