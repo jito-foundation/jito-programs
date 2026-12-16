@@ -1,4 +1,7 @@
-use std::{path::PathBuf, str::FromStr};
+use std::{
+    path::{Path, PathBuf},
+    str::FromStr,
+};
 
 use anchor_lang::{prelude::Pubkey, system_program, AccountDeserialize};
 use anyhow::anyhow;
@@ -20,7 +23,11 @@ use jito_tip_distribution_sdk::{
 };
 use solana_client::{rpc_client::RpcClient, rpc_config::CommitmentConfig};
 use solana_sdk::{
-    signer::{keypair::read_keypair_file, Signer},
+    instruction::Instruction,
+    signer::{
+        keypair::{read_keypair_file, Keypair},
+        Signer,
+    },
     transaction::Transaction,
 };
 
@@ -149,6 +156,31 @@ struct WithdrawerPayoutConfigArgs {
     /// when initializing; when updating, defaults to the current on-chain value.
     #[arg(long)]
     validator_commission_bps: Option<u16>,
+}
+
+/// Reads a keypair from disk, reporting the offending path as an error rather than panicking.
+fn read_keypair(path: &Path) -> anyhow::Result<Keypair> {
+    read_keypair_file(path)
+        .map_err(|e| anyhow!("Failed to read keypair file {}: {e}", path.display()))
+}
+
+/// Signs `instruction` with `signer` as both fee payer and sole signer, then sends and confirms.
+fn send_instruction(
+    client: &RpcClient,
+    instruction: Instruction,
+    signer: &Keypair,
+) -> anyhow::Result<()> {
+    let transaction = Transaction::new_signed_with_payer(
+        &[instruction],
+        Some(&signer.pubkey()),
+        &[signer],
+        client.get_latest_blockhash()?,
+    );
+
+    let signature = client.send_and_confirm_transaction_with_spinner(&transaction)?;
+    println!("Transaction Signature: {}", signature);
+
+    Ok(())
 }
 
 /// Finds the [TipDistributionAccount] the permissionless initialize path can copy from.
@@ -345,8 +377,7 @@ fn main() -> anyhow::Result<()> {
             payer_keypair_path,
             vote_account,
         } => {
-            let payer_keypair =
-                read_keypair_file(&payer_keypair_path).expect("Failed to read payer keypair file");
+            let payer_keypair = read_keypair(&payer_keypair_path)?;
 
             let (config_pda, _) = derive_config_account_address(&program_id);
             let (payout_config_pda, _) =
@@ -372,14 +403,7 @@ fn main() -> anyhow::Result<()> {
                 },
             );
 
-            let transaction = Transaction::new_signed_with_payer(
-                &[instruction],
-                Some(&payer_keypair.pubkey()),
-                &[&payer_keypair],
-                client.get_latest_blockhash()?,
-            );
-            let signature = client.send_and_confirm_transaction_with_spinner(&transaction)?;
-            println!("Transaction Signature: {}", signature);
+            send_instruction(&client, instruction, &payer_keypair)?;
         }
 
         Commands::InitializeValidatorPayoutConfigWithWithdrawer(WithdrawerPayoutConfigArgs {
@@ -395,8 +419,7 @@ fn main() -> anyhow::Result<()> {
                 anyhow!("--validator-commission-bps is required when initializing")
             })?;
 
-            let withdrawer_keypair = read_keypair_file(&withdrawer_keypair_path)
-                .expect("Failed to read withdrawer keypair file");
+            let withdrawer_keypair = read_keypair(&withdrawer_keypair_path)?;
 
             let (config_pda, _) = derive_config_account_address(&program_id);
             let (payout_config_pda, _) =
@@ -418,14 +441,7 @@ fn main() -> anyhow::Result<()> {
                 },
             );
 
-            let transaction = Transaction::new_signed_with_payer(
-                &[instruction],
-                Some(&withdrawer_keypair.pubkey()),
-                &[&withdrawer_keypair],
-                client.get_latest_blockhash()?,
-            );
-            let signature = client.send_and_confirm_transaction_with_spinner(&transaction)?;
-            println!("Transaction Signature: {}", signature);
+            send_instruction(&client, instruction, &withdrawer_keypair)?;
         }
 
         Commands::UpdateValidatorPayoutConfig(WithdrawerPayoutConfigArgs {
@@ -434,8 +450,7 @@ fn main() -> anyhow::Result<()> {
             merkle_root_upload_authority,
             validator_commission_bps,
         }) => {
-            let withdrawer_keypair = read_keypair_file(&withdrawer_keypair_path)
-                .expect("Failed to read withdrawer keypair file");
+            let withdrawer_keypair = read_keypair(&withdrawer_keypair_path)?;
 
             let (config_pda, _) = derive_config_account_address(&program_id);
             let (payout_config_pda, _) =
@@ -479,14 +494,7 @@ fn main() -> anyhow::Result<()> {
                 },
             );
 
-            let transaction = Transaction::new_signed_with_payer(
-                &[instruction],
-                Some(&withdrawer_keypair.pubkey()),
-                &[&withdrawer_keypair],
-                client.get_latest_blockhash()?,
-            );
-            let signature = client.send_and_confirm_transaction_with_spinner(&transaction)?;
-            println!("Transaction Signature: {}", signature);
+            send_instruction(&client, instruction, &withdrawer_keypair)?;
         }
     }
 
