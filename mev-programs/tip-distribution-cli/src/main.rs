@@ -119,11 +119,12 @@ enum Commands {
 
     /// Initialize a validator payout config with caller-supplied settings, signed by the vote
     /// account's authorized withdrawer. Use this to bootstrap a validator that has no tip
-    /// distribution account to copy from.
+    /// distribution account to copy from. Both settings are required here, since there is no
+    /// existing account to inherit them from.
     InitializeValidatorPayoutConfigWithWithdrawer(WithdrawerPayoutConfigArgs),
 
     /// Update an existing validator payout config. Only the vote account's authorized
-    /// withdrawer may do this.
+    /// withdrawer may do this. Any setting left unspecified keeps its current on-chain value.
     UpdateValidatorPayoutConfig(WithdrawerPayoutConfigArgs),
 }
 
@@ -139,13 +140,15 @@ struct WithdrawerPayoutConfigArgs {
     #[arg(long)]
     vote_account: Pubkey,
 
-    /// Merkle root upload authority pubkey
+    /// Merkle root upload authority pubkey. Required when initializing; when updating, defaults
+    /// to the current on-chain value.
     #[arg(long)]
-    merkle_root_upload_authority: Pubkey,
+    merkle_root_upload_authority: Option<Pubkey>,
 
-    /// Validator commission BPS. Must be <= the Config's max_validator_commission_bps
+    /// Validator commission BPS. Must be <= the Config's max_validator_commission_bps. Required
+    /// when initializing; when updating, defaults to the current on-chain value.
     #[arg(long)]
-    validator_commission_bps: u16,
+    validator_commission_bps: Option<u16>,
 }
 
 /// Finds the [TipDistributionAccount] the permissionless initialize path can copy from.
@@ -392,6 +395,13 @@ fn main() -> anyhow::Result<()> {
             merkle_root_upload_authority,
             validator_commission_bps,
         }) => {
+            let merkle_root_upload_authority = merkle_root_upload_authority.ok_or_else(|| {
+                anyhow!("--merkle-root-upload-authority is required when initializing")
+            })?;
+            let validator_commission_bps = validator_commission_bps.ok_or_else(|| {
+                anyhow!("--validator-commission-bps is required when initializing")
+            })?;
+
             let withdrawer_keypair = read_keypair_file(&withdrawer_keypair_path)
                 .expect("Failed to read withdrawer keypair file");
 
@@ -438,6 +448,29 @@ fn main() -> anyhow::Result<()> {
             let (payout_config_pda, _) =
                 derive_validator_payout_config_address(&program_id, &vote_account);
             println!("Validator Payout Config Address: {}", payout_config_pda);
+
+            // The instruction overwrites both fields, so fill in whatever the caller omitted
+            // with the current on-chain value instead of forcing them to re-type it.
+            let (merkle_root_upload_authority, validator_commission_bps) =
+                match (merkle_root_upload_authority, validator_commission_bps) {
+                    (Some(authority), Some(commission_bps)) => (authority, commission_bps),
+                    (authority, commission_bps) => {
+                        let account_data = client.get_account(&payout_config_pda)?.data;
+                        let current =
+                            ValidatorPayoutConfig::try_deserialize(&mut account_data.as_slice())?;
+
+                        (
+                            authority.unwrap_or(current.merkle_root_upload_authority),
+                            commission_bps.unwrap_or(current.validator_commission_bps),
+                        )
+                    }
+                };
+
+            println!(
+                "  Merkle Root Upload Authority: {}",
+                merkle_root_upload_authority
+            );
+            println!("  Validator Commission BPS: {}", validator_commission_bps);
 
             let instruction = update_validator_payout_config_ix(
                 program_id,
