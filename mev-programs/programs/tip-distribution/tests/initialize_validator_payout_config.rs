@@ -1,4 +1,4 @@
-use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
+use anchor_lang::{AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas};
 use jito_tip_distribution::state::{Config, TipDistributionAccount, ValidatorPayoutConfig};
 use solana_program_test::{ProgramTest, ProgramTestContext};
 use solana_sdk::{
@@ -128,31 +128,39 @@ async fn setup() -> (ProgramTestContext, Pubkey, Keypair, Pubkey) {
     .unwrap();
 
     let (tda, tda_bump) = tda_pda(&vote, EPOCH);
-    send(
-        &mut ctx,
-        Instruction {
-            program_id: PROGRAM_ID,
-            accounts: jito_tip_distribution::accounts::InitializeTipDistributionAccount {
-                config,
-                tip_distribution_account: tda,
-                validator_vote_account: vote,
-                signer: node.pubkey(),
-                system_program: system_program::id(),
-            }
-            .to_account_metas(None),
-            data: jito_tip_distribution::instruction::InitializeTipDistributionAccount {
-                merkle_root_upload_authority: upload_authority,
-                validator_commission_bps: COMMISSION_BPS,
-                bump: tda_bump,
-            }
-            .data(),
-        },
-        &node,
-    )
-    .await
-    .unwrap();
+    ctx.set_account(
+        &tda,
+        &legacy_tip_distribution_account(vote, upload_authority, EPOCH, tda_bump).into(),
+    );
 
     (ctx, vote, node, upload_authority)
+}
+
+fn legacy_tip_distribution_account(
+    vote: Pubkey,
+    merkle_root_upload_authority: Pubkey,
+    epoch: u64,
+    bump: u8,
+) -> Account {
+    let mut data = Vec::with_capacity(TipDistributionAccount::SIZE);
+    TipDistributionAccount {
+        validator_vote_account: vote,
+        merkle_root_upload_authority,
+        merkle_root: None,
+        epoch_created_at: epoch,
+        validator_commission_bps: COMMISSION_BPS,
+        expires_at: epoch.saturating_add(10),
+        bump,
+    }
+    .try_serialize(&mut data)
+    .unwrap();
+    data.resize(TipDistributionAccount::SIZE, 0);
+    Account {
+        lamports: 1_000_000_000,
+        data,
+        owner: PROGRAM_ID,
+        ..Account::default()
+    }
 }
 
 /// Anyone may create the payout config, but every stored value is copied from the
