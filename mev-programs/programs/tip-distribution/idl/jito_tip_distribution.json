@@ -267,7 +267,9 @@
       "name": "initialize_tip_distribution_account",
       "docs": [
         "Initialize a new [TipDistributionAccount] associated with the given validator vote key",
-        "and current epoch."
+        "and current epoch. Payout terms are copied from the validator's [ValidatorPayoutConfig];",
+        "the `merkle_root_upload_authority` and `validator_commission_bps` args are ignored and",
+        "only kept so the instruction data layout stays compatible with existing clients."
       ],
       "discriminator": [
         120,
@@ -309,8 +311,7 @@
           "docs": [
             "Supplies this account's payout terms. Seeded by the vote account, so another",
             "validator's config cannot be substituted."
-          ],
-          "optional": true
+          ]
         }
       ],
       "args": [

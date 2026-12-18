@@ -45,14 +45,28 @@ fn payout_config_pda(vote: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[ValidatorPayoutConfig::SEED, vote.as_ref()], &PROGRAM_ID).0
 }
 
-/// How a caller supplies (or doesn't supply) the optional `validator_payout_config`.
+/// How a caller supplies (or fails to supply) the required `validator_payout_config`.
 #[derive(Clone, Copy, PartialEq)]
 enum PayoutConfig {
     Supplied,
     /// A client that predates the account stops the list early.
     Truncated,
-    /// Anchor's TS client pads the slot with the program ID instead.
+    /// A client that pads the slot with the program ID when it finds no config.
     ProgramIdPlaceholder,
+}
+
+fn anchor_error(code: anchor_lang::error::ErrorCode) -> Result<u64, TransactionError> {
+    Err(TransactionError::InstructionError(
+        0,
+        InstructionError::Custom(code as u32),
+    ))
+}
+
+fn program_error(code: ErrorCode) -> Result<u64, TransactionError> {
+    Err(TransactionError::InstructionError(
+        0,
+        InstructionError::Custom(6000 + code as u32),
+    ))
 }
 
 async fn init_tda(
@@ -87,10 +101,7 @@ async fn init_tda_inner(
         config: Pubkey::find_program_address(&[Config::SEED], &PROGRAM_ID).0,
         tip_distribution_account: tda,
         validator_vote_account: *vote,
-        validator_payout_config: match payout_config {
-            PayoutConfig::Supplied => Some(payout_config_pda(vote)),
-            _ => None,
-        },
+        validator_payout_config: payout_config_pda(vote),
         signer: signer.pubkey(),
         system_program: system_program::id(),
     }
@@ -131,8 +142,17 @@ struct Setup {
 }
 
 /// Boots the program with an initialized [Config] and, if `with_payout_config`, a
-/// [ValidatorPayoutConfig] for `vote`.
+/// [ValidatorPayoutConfig] for `vote` with a 1000 bps commission.
 async fn setup(with_payout_config: bool) -> Setup {
+    setup_with(with_payout_config.then_some(1000), 10_000).await
+}
+
+/// Like [setup], with an explicit payout config commission (`None` for no config) and
+/// [Config::max_validator_commission_bps].
+async fn setup_with(
+    payout_commission_bps: Option<u16>,
+    max_validator_commission_bps: u16,
+) -> Setup {
     let old = keypair_from_seed(&[1; 32]).unwrap();
     let new = keypair_from_seed(&[2; 32]).unwrap();
     let (other, vote) = (Keypair::new(), Pubkey::new_unique());
@@ -154,7 +174,7 @@ async fn setup(with_payout_config: bool) -> Setup {
         );
     }
 
-    let upload_authority = with_payout_config.then(|| {
+    let upload_authority = payout_commission_bps.map(|validator_commission_bps| {
         let (payout_config, payout_config_bump) = Pubkey::find_program_address(
             &[ValidatorPayoutConfig::SEED, vote.as_ref()],
             &PROGRAM_ID,
@@ -164,7 +184,7 @@ async fn setup(with_payout_config: bool) -> Setup {
         ValidatorPayoutConfig {
             validator_vote_account: vote,
             merkle_root_upload_authority: upload_authority,
-            validator_commission_bps: 1000,
+            validator_commission_bps,
             bump: payout_config_bump,
         }
         .try_serialize(&mut payout_config_data)
@@ -198,7 +218,7 @@ async fn setup(with_payout_config: bool) -> Setup {
             authority: payer.pubkey(),
             expired_funds_account: payer.pubkey(),
             num_epochs_valid: 10,
-            max_validator_commission_bps: 10_000,
+            max_validator_commission_bps,
             bump,
         }
         .data(),
@@ -226,10 +246,7 @@ async fn test_init_tip_distribution_account_during_identity_rotation() {
         ..
     } = setup(true).await;
 
-    let unauthorized = Err(TransactionError::InstructionError(
-        0,
-        InstructionError::Custom(6000 + ErrorCode::Unauthorized as u32),
-    ));
+    let unauthorized = program_error(ErrorCode::Unauthorized);
     // 701: node = new, voter = old. The old identity is still the scheduled leader.
     assert_eq!(init_tda(&mut ctx, &vote, &other, 701).await, unauthorized);
     let voter_cu = init_tda(&mut ctx, &vote, &old, 701).await.unwrap();
@@ -264,44 +281,50 @@ async fn tda_payout_terms(
     )
 }
 
-/// A validator that hasn't updated its client yet still sends the pre-payout-config account
-/// list. The trailing optional account is simply absent and the instruction args supply the
-/// payout terms, exactly as before the config existed.
+/// The payout config is mandatory: a TDA cannot be created without one, so the instruction
+/// args can never supply the payout terms.
 #[tokio::test]
-async fn test_init_tip_distribution_account_without_payout_config() {
+async fn test_init_tip_distribution_account_requires_payout_config() {
     let Setup {
         mut ctx, vote, new, ..
     } = setup(false).await;
 
-    // Both ways of omitting the account: stopping the list short, and Anchor's convention of
-    // padding the slot with the program ID.
-    for (epoch, payout_config) in [
-        (703, PayoutConfig::Truncated),
-        (704, PayoutConfig::ProgramIdPlaceholder),
-    ] {
-        init_tda_inner(&mut ctx, &vote, &new, epoch, payout_config, 1000)
-            .await
-            .unwrap();
-
-        let (_, commission_bps) = tda_payout_terms(&mut ctx, &vote, epoch).await;
-        assert_eq!(commission_bps, 1000);
-    }
+    use anchor_lang::error::ErrorCode as AnchorErrorCode;
+    // A client that predates the account.
+    assert_eq!(
+        init_tda_inner(&mut ctx, &vote, &new, 703, PayoutConfig::Truncated, 1000).await,
+        anchor_error(AnchorErrorCode::AccountNotEnoughKeys),
+    );
+    // A client that pads the slot when it finds no config.
+    assert!(init_tda_inner(
+        &mut ctx,
+        &vote,
+        &new,
+        703,
+        PayoutConfig::ProgramIdPlaceholder,
+        1000
+    )
+    .await
+    .is_err());
+    // The correct PDA, but the validator never created its config.
+    assert_eq!(
+        init_tda_inner(&mut ctx, &vote, &new, 703, PayoutConfig::Supplied, 1000).await,
+        anchor_error(AnchorErrorCode::AccountNotInitialized),
+    );
 }
 
-/// The commission cap still applies on the fallback path, so omitting the payout config is
-/// not a way to set a commission the config account would have rejected.
+/// The commission cap is checked against the payout config at TDA creation, so a config
+/// created before [Config::max_validator_commission_bps] was lowered cannot exceed the cap.
 #[tokio::test]
-async fn test_commission_cap_enforced_without_payout_config() {
+async fn test_commission_cap_enforced_on_payout_config() {
     let Setup {
         mut ctx, vote, new, ..
-    } = setup(false).await;
+    } = setup_with(Some(5_000), 1_000).await;
 
+    // The args are within the cap, but they are ignored.
     assert_eq!(
-        init_tda_inner(&mut ctx, &vote, &new, 703, PayoutConfig::Truncated, 10_001).await,
-        Err(TransactionError::InstructionError(
-            0,
-            InstructionError::Custom(6000 + ErrorCode::MaxValidatorCommissionFeeBpsExceeded as u32),
-        )),
+        init_tda_inner(&mut ctx, &vote, &new, 703, PayoutConfig::Supplied, 500).await,
+        program_error(ErrorCode::MaxValidatorCommissionFeeBpsExceeded),
     );
 }
 
@@ -330,7 +353,7 @@ async fn test_payout_config_must_match_vote_account() {
             config: Pubkey::find_program_address(&[Config::SEED], &PROGRAM_ID).0,
             tip_distribution_account: tda,
             validator_vote_account: vote,
-            validator_payout_config: Some(payout_config_pda(&Pubkey::new_unique())),
+            validator_payout_config: payout_config_pda(&Pubkey::new_unique()),
             signer: new.pubkey(),
             system_program: system_program::id(),
         }
@@ -346,8 +369,8 @@ async fn test_payout_config_must_match_vote_account() {
     assert!(send(&mut ctx, ix, &new).await.is_err());
 }
 
-/// Once the payout config exists it takes precedence: a stale client's args are ignored in
-/// favor of the terms the validator committed on-chain.
+/// The payout config is authoritative: the instruction args are ignored in favor of the terms
+/// the validator committed on-chain.
 #[tokio::test]
 async fn test_payout_config_overrides_instruction_args() {
     let Setup {
@@ -358,10 +381,13 @@ async fn test_payout_config_overrides_instruction_args() {
         ..
     } = setup(true).await;
 
-    init_tda(&mut ctx, &vote, &new, 703).await.unwrap();
+    // The args carry a fresh random upload authority and a different commission; the TDA must
+    // carry the payout config's terms instead.
+    init_tda_inner(&mut ctx, &vote, &new, 703, PayoutConfig::Supplied, 42)
+        .await
+        .unwrap();
 
-    // `init_tda` passes a fresh random upload authority in the args each call; the TDA must
-    // carry the payout config's instead.
-    let (tda_upload_authority, _) = tda_payout_terms(&mut ctx, &vote, 703).await;
+    let (tda_upload_authority, tda_commission_bps) = tda_payout_terms(&mut ctx, &vote, 703).await;
     assert_eq!(Some(tda_upload_authority), upload_authority);
+    assert_eq!(tda_commission_bps, 1000);
 }

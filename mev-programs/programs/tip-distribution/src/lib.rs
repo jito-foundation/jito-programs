@@ -64,23 +64,20 @@ pub mod jito_tip_distribution {
     }
 
     /// Initialize a new [TipDistributionAccount] associated with the given validator vote key
-    /// and current epoch.
+    /// and current epoch. Payout terms are copied from the validator's [ValidatorPayoutConfig];
+    /// the `merkle_root_upload_authority` and `validator_commission_bps` args are ignored and
+    /// only kept so the instruction data layout stays compatible with existing clients.
     pub fn initialize_tip_distribution_account(
         ctx: Context<InitializeTipDistributionAccount>,
         merkle_root_upload_authority: Pubkey,
         validator_commission_bps: u16,
         bump: u8,
     ) -> Result<()> {
-        let _ = bump;
+        let _ = (merkle_root_upload_authority, validator_commission_bps, bump);
 
-        let (merkle_root_upload_authority, validator_commission_bps) =
-            match &ctx.accounts.validator_payout_config {
-                Some(payout_config) => (
-                    payout_config.merkle_root_upload_authority,
-                    payout_config.validator_commission_bps,
-                ),
-                None => (merkle_root_upload_authority, validator_commission_bps),
-            };
+        let payout_config = &ctx.accounts.validator_payout_config;
+        let merkle_root_upload_authority = payout_config.merkle_root_upload_authority;
+        let validator_commission_bps = payout_config.validator_commission_bps;
 
         if validator_commission_bps > ctx.accounts.config.max_validator_commission_bps {
             return Err(MaxValidatorCommissionFeeBpsExceeded.into());
@@ -593,7 +590,7 @@ pub struct InitializeTipDistributionAccount<'info> {
         ],
         bump = validator_payout_config.bump,
     )]
-    pub validator_payout_config: Option<Account<'info, ValidatorPayoutConfig>>,
+    pub validator_payout_config: Account<'info, ValidatorPayoutConfig>,
 }
 
 #[derive(Accounts)]

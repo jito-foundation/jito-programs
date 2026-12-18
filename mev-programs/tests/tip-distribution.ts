@@ -141,19 +141,18 @@ describe("tests tip_distribution", () => {
         assertDistributionAccount(actual, expected);
     });
 
-    it("#init_tip_distribution_account works without a ValidatorPayoutConfig", async () => {
-        // given: a validator running a client that predates the payout config, so it sends
-        // the original account list and supplies the payout terms as instruction args.
+    it("#init_tip_distribution_account fails without a ValidatorPayoutConfig", async () => {
+        // given: a validator that never created its payout config.
         const {
             validatorVoteAccount,
             validatorIdentityKeypair,
             maxValidatorCommissionBps: validatorCommissionBps,
             tipDistributionAccount,
-            epochInfo,
             bump,
         } = await setup_initTipDistributionAccount();
 
         // then
+        let err: any;
         try {
             await call_initTipDistributionAccount({
                 merkleRootUploadAuthority: validatorVoteAccount.publicKey,
@@ -163,31 +162,22 @@ describe("tests tip_distribution", () => {
                 validatorVoteAccount,
                 validatorIdentityKeypair,
                 tipDistributionAccount,
-                skipPayoutConfig: true,
+                createPayoutConfig: false,
                 bump,
             });
         } catch (e) {
-            assert.fail("unexpected error: " + e);
+            err = e;
         }
 
-        // expect: the args supplied the payout terms, and no payout config was created.
-        const actual = await tipDistribution.account.tipDistributionAccount.fetch(
-            tipDistributionAccount,
-        );
-        assertDistributionAccount(actual, {
-            validatorVoteAccount: validatorVoteAccount.publicKey,
-            epochCreatedAt: epochInfo.epoch,
-            merkleRoot: undefined,
-            merkleRootUploadAuthority: validatorVoteAccount.publicKey,
-            validatorCommissionBps,
-        });
-
-        const [validatorPayoutConfig] = validatorPayoutConfigPda(
-            validatorVoteAccount.publicKey,
+        // expect: the payout config is mandatory, so the instruction args cannot stand in for it.
+        assert(err !== undefined, "expected exception to be thrown");
+        assert(
+            err.error?.errorCode?.code === "AccountNotInitialized",
+            "unexpected error: " + err,
         );
         assert(
-            (await provider.connection.getAccountInfo(validatorPayoutConfig)) === null,
-            "expected no ValidatorPayoutConfig to be created",
+            (await provider.connection.getAccountInfo(tipDistributionAccount)) === null,
+            "expected no TipDistributionAccount to be created",
         );
     });
 
@@ -1415,34 +1405,31 @@ const call_initTipDistributionAccount = async ({
                                                    validatorVoteAccount,
                                                    tipDistributionAccount,
                                                    validatorPayoutConfig = undefined,
-                                                   // Set for validators running a client that
-                                                   // predates the payout config. The account is
-                                                   // omitted (signalled to Anchor by passing the
-                                                   // program ID) and the instruction args supply
-                                                   // the payout terms, as they did before.
-                                                   skipPayoutConfig = false,
+                                                   // Create the (mandatory) payout config first
+                                                   // if it doesn't exist yet. Set to false to
+                                                   // exercise a validator that never created one.
+                                                   createPayoutConfig = true,
                                                    bump,
                                                }) => {
-    if (skipPayoutConfig) {
-        validatorPayoutConfig = tipDistribution.programId;
-    } else {
-        if (!validatorPayoutConfig) {
-            [validatorPayoutConfig] = validatorPayoutConfigPda(
-                validatorVoteAccount.publicKey,
-            );
-        }
+    if (!validatorPayoutConfig) {
+        [validatorPayoutConfig] = validatorPayoutConfigPda(
+            validatorVoteAccount.publicKey,
+        );
+    }
 
-        // The payout config holds the commission and upload authority, so it must be created
-        // first. Commission validation now happens here rather than on the TDA instruction.
-        if (!(await provider.connection.getAccountInfo(validatorPayoutConfig))) {
-            await call_initValidatorPayoutConfig({
-                merkleRootUploadAuthority,
-                validatorCommissionBps,
-                validatorIdentityKeypair,
-                validatorVoteAccount,
-                validatorPayoutConfig,
-            });
-        }
+    // The payout config holds the commission and upload authority, so it must be created
+    // first. Commission validation now happens here rather than on the TDA instruction.
+    if (
+        createPayoutConfig &&
+        !(await provider.connection.getAccountInfo(validatorPayoutConfig))
+    ) {
+        await call_initValidatorPayoutConfig({
+            merkleRootUploadAuthority,
+            validatorCommissionBps,
+            validatorIdentityKeypair,
+            validatorVoteAccount,
+            validatorPayoutConfig,
+        });
     }
 
     return await tipDistribution.rpc.initializeTipDistributionAccount(
