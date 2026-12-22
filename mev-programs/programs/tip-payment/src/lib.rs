@@ -178,7 +178,7 @@ pub mod jito_tip_payment {
     /// Validator should also ensure it calls it if there's a fork detected.
     pub fn change_tip_receiver(ctx: Context<ChangeTipReceiver>) -> Result<()> {
         let new_tip_receiver = &ctx.accounts.new_tip_receiver;
-        if *new_tip_receiver.owner != TIP_DISTRIBUTION_PROGRAM_ID {
+        if new_tip_receiver.owner.ne(&TIP_DISTRIBUTION_PROGRAM_ID) {
             msg!("new_tip_receiver is not owned by the tip distribution program");
             return Err(TipPaymentError::InvalidTipReceiver.into());
         }
@@ -189,7 +189,10 @@ pub mod jito_tip_payment {
                     msg!("new_tip_receiver is not a tip distribution account");
                     TipPaymentError::InvalidTipReceiver
                 })?;
-        if tip_distribution_account.epoch_created_at != Clock::get()?.epoch {
+        if tip_distribution_account
+            .epoch_created_at
+            .ne(&Clock::get()?.epoch)
+        {
             msg!("new_tip_receiver was not created for the current epoch");
             return Err(TipPaymentError::InvalidTipReceiver.into());
         }
