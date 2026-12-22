@@ -1,280 +1,150 @@
-#![allow(dead_code)]
-//! This code was mostly copy-pasta'd from [here](https://github.com/solana-labs/solana/blob/df128573127c324cb5b53634a7e2d77427c6f2d8/programs/vote/src/vote_state/mod.rs#L1).
-//! In all current releases [VoteState] is defined in the `solana-vote-program` crate which is not compatible
-//! with programs targeting BPF bytecode due to some BPF-incompatible libraries being pulled in.
-
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
 use anchor_lang::{
     error::ErrorCode::{AccountDidNotDeserialize, ConstraintOwner},
-    prelude::*,
+    prelude::{AccountInfo, Pubkey, Result},
 };
 use bincode::deserialize;
 use serde_derive::Deserialize;
 
-type Epoch = u64;
-type Slot = u64;
-type UnixTimestamp = i64;
-
-#[derive(Clone, Deserialize)]
-pub struct Lockout {
-    pub slot: Slot,
-    pub confirmation_count: u32,
-}
-
-#[derive(Clone, Default, Deserialize)]
-struct AuthorizedVoters {
-    authorized_voters: BTreeMap<Epoch, Pubkey>,
-}
-
-impl AuthorizedVoters {
-    pub fn new(epoch: Epoch, pubkey: Pubkey) -> Self {
-        let mut authorized_voters = BTreeMap::new();
-        authorized_voters.insert(epoch, pubkey);
-        Self { authorized_voters }
-    }
-}
-
-const MAX_ITEMS: usize = 32;
-
-#[derive(Default, Deserialize)]
-pub struct CircBuf<I> {
-    buf: [I; MAX_ITEMS],
-    /// next pointer
-    idx: usize,
-    is_empty: bool,
-}
-
-#[derive(Clone, Deserialize, Default)]
-pub struct BlockTimestamp {
-    pub slot: Slot,
-    pub timestamp: UnixTimestamp,
-}
-
-#[derive(Deserialize)]
-pub enum VoteStateVersions {
-    V0_23_5(Box<VoteState0_23_5>),
-    V1_14_11(Box<VoteState1_14_11>),
-    Current(Box<VoteState>),
-}
-
-impl VoteStateVersions {
-    pub fn convert_to_current(self) -> Box<VoteState> {
-        match self {
-            VoteStateVersions::V0_23_5(state) => {
-                let authorized_voters =
-                    AuthorizedVoters::new(state.authorized_voter_epoch, state.authorized_voter);
-
-                Box::new(VoteState {
-                    node_pubkey: state.node_pubkey,
-
-                    authorized_withdrawer: state.authorized_withdrawer,
-
-                    commission: state.commission,
-
-                    votes: Self::landed_votes_from_lockouts(state.votes),
-
-                    root_slot: state.root_slot,
-
-                    authorized_voters,
-
-                    prior_voters: CircBuf::default(),
-
-                    epoch_credits: state.epoch_credits.clone(),
-
-                    last_timestamp: state.last_timestamp.clone(),
-                })
-            }
-            VoteStateVersions::V1_14_11(state) => Box::new(VoteState {
-                node_pubkey: state.node_pubkey,
-                authorized_withdrawer: state.authorized_withdrawer,
-                commission: state.commission,
-
-                votes: Self::landed_votes_from_lockouts(state.votes),
-
-                root_slot: state.root_slot,
-
-                authorized_voters: state.authorized_voters.clone(),
-
-                prior_voters: state.prior_voters,
-
-                epoch_credits: state.epoch_credits,
-
-                last_timestamp: state.last_timestamp,
-            }),
-            VoteStateVersions::Current(state) => state,
-        }
-    }
-
-    fn landed_votes_from_lockouts(lockouts: VecDeque<Lockout>) -> VecDeque<LandedVote> {
-        lockouts.into_iter().map(|lockout| lockout.into()).collect()
-    }
-}
-
-#[derive(Deserialize)]
-pub struct VoteState1_14_11 {
-    /// the node that votes in this account
-    pub node_pubkey: Pubkey,
-
-    /// the signer for withdrawals
-    #[serde(skip_deserializing)]
-    pub authorized_withdrawer: Pubkey,
-    /// percentage (0-100) that represents what part of a rewards
-    ///  payout should be given to this VoteAccount
-    #[serde(skip_deserializing)]
-    pub commission: u8,
-    #[serde(skip_deserializing)]
-    pub votes: VecDeque<Lockout>,
-
-    /// This usually the last Lockout which was popped from self.votes.
-    /// However, it can be arbitrary slot, when being used inside Tower
-    #[serde(skip_deserializing)]
-    pub root_slot: Option<Slot>,
-
-    /// the signer for vote transactions
-    #[serde(skip_deserializing)]
-    authorized_voters: AuthorizedVoters,
-
-    /// history of prior authorized voters and the epochs for which
-    /// they were set, the bottom end of the range is inclusive,
-    /// the top of the range is exclusive
-    #[serde(skip_deserializing)]
-    prior_voters: CircBuf<(Pubkey, Epoch, Epoch)>,
-
-    /// history of how many credits earned by the end of each epoch
-    ///  each tuple is (Epoch, credits, prev_credits)
-    #[serde(skip_deserializing)]
-    pub(crate) epoch_credits: Vec<(Epoch, u64, u64)>,
-
-    /// most recent timestamp submitted with a vote
-    #[serde(skip_deserializing)]
-    pub last_timestamp: BlockTimestamp,
-}
-
-#[derive(Deserialize)]
-pub struct VoteState0_23_5 {
-    /// the node that votes in this account
-    pub node_pubkey: Pubkey,
-
-    /// the signer for vote transactions
-    #[serde(skip_deserializing)]
-    pub authorized_voter: Pubkey,
-    /// when the authorized voter was set/initialized
-    #[serde(skip_deserializing)]
-    pub authorized_voter_epoch: Epoch,
-
-    /// history of prior authorized voters and the epoch ranges for which
-    ///  they were set
-    #[serde(skip_deserializing)]
-    pub prior_voters: CircBuf<(Pubkey, Epoch, Epoch, Slot)>,
-
-    /// the signer for withdrawals
-    #[serde(skip_deserializing)]
-    pub authorized_withdrawer: Pubkey,
-    /// percentage (0-100) that represents what part of a rewards
-    /// payout should be given to this VoteAccount
-    #[serde(skip_deserializing)]
-    pub commission: u8,
-
-    #[serde(skip_deserializing)]
-    pub votes: VecDeque<Lockout>,
-    #[serde(skip_deserializing)]
-    pub root_slot: Option<u64>,
-
-    /// history of how many credits earned by the end of each epoch
-    ///  each tuple is (Epoch, credits, prev_credits)
-    #[serde(skip_deserializing)]
-    pub epoch_credits: Vec<(Epoch, u64, u64)>,
-
-    /// most recent timestamp submitted with a vote
-    #[serde(skip_deserializing)]
-    pub last_timestamp: BlockTimestamp,
-}
-
-#[derive(Deserialize)]
-pub struct VoteState {
-    /// the node that votes in this account
-    pub node_pubkey: Pubkey,
-
-    /// the signer for withdrawals
-    #[serde(skip_deserializing)]
-    pub authorized_withdrawer: Pubkey,
-    /// percentage (0-100) that represents what part of a rewards
-    ///  payout should be given to this VoteAccount
-    #[serde(skip_deserializing)]
-    pub commission: u8,
-
-    #[serde(skip_deserializing)]
-    pub votes: VecDeque<LandedVote>,
-
-    // This usually the last Lockout which was popped from self.votes.
-    // However, it can be arbitrary slot, when being used inside Tower
-    #[serde(skip_deserializing)]
-    pub root_slot: Option<Slot>,
-
-    /// the signer for vote transactions
-    #[serde(skip_deserializing)]
-    authorized_voters: AuthorizedVoters,
-
-    /// history of prior authorized voters and the epochs for which
-    /// they were set, the bottom end of the range is inclusive,
-    /// the top of the range is exclusive
-    #[serde(skip_deserializing)]
-    prior_voters: CircBuf<(Pubkey, Epoch, Epoch)>,
-
-    /// history of how many credits earned by the end of each epoch
-    ///  each tuple is (Epoch, credits, prev_credits)
-    #[serde(skip_deserializing)]
-    pub epoch_credits: Vec<(Epoch, u64, u64)>,
-
-    /// most recent timestamp submitted with a vote
-    #[serde(skip_deserializing)]
-    pub last_timestamp: BlockTimestamp,
-}
-
-#[derive(Deserialize)]
-pub struct LandedVote {
-    // Latency is the difference in slot number between the slot that was voted on (lockout.slot) and the slot in
-    // which the vote that added this Lockout landed.  For votes which were cast before versions of the validator
-    // software which recorded vote latencies, latency is recorded as 0.
-    pub latency: u8,
-    pub lockout: Lockout,
-}
-
-impl LandedVote {
-    pub fn slot(&self) -> Slot {
-        self.lockout.slot
-    }
-
-    pub fn confirmation_count(&self) -> u32 {
-        self.lockout.confirmation_count
-    }
-}
-
-impl From<LandedVote> for Lockout {
-    fn from(landed_vote: LandedVote) -> Self {
-        landed_vote.lockout
-    }
-}
-
-impl From<Lockout> for LandedVote {
-    fn from(lockout: Lockout) -> Self {
-        Self {
-            latency: 0,
-            lockout,
-        }
-    }
-}
+pub struct VoteState;
 
 impl VoteState {
-    pub fn deserialize(account_info: &AccountInfo) -> Result<Box<Self>> {
-        if account_info.owner != &solana_program::vote::program::id() {
+    pub fn deserialize_node_pubkey(account_info: &AccountInfo) -> Result<Pubkey> {
+        if Pubkey::from(account_info.owner.to_bytes())
+            != Pubkey::from(solana_sdk_ids::vote::id().to_bytes())
+        {
             return Err(ConstraintOwner.into());
         }
 
+        // The first 4 bytes are the enumeration type and the next 32 bytes of the vote state are the node pubkey.
         let data = account_info.data.borrow();
-        deserialize::<Box<VoteStateVersions>>(&data)
-            .map(|v| v.convert_to_current())
-            .map_err(|_| AccountDidNotDeserialize.into())
+        deserialize::<Pubkey>(&data[4..36]).map_err(|_| AccountDidNotDeserialize.into())
+    }
+
+    /// Returns the vote account's authorized withdrawer.
+    /// Errors for an uninitialized account, which has no withdrawer to read.
+    pub fn deserialize_authorized_withdrawer(account_info: &AccountInfo) -> Result<Pubkey> {
+        Self::deserialize_node_pubkey(account_info)?; // checks the vote program owns the account
+
+        match deserialize(&account_info.data.borrow()) {
+            Ok(VoteStateVersions::V1_14_11(header) | VoteStateVersions::V3(header)) => {
+                Ok(header.authorized_withdrawer)
+            }
+            Ok(VoteStateVersions::V4(vote_state)) => Ok(vote_state.authorized_withdrawer),
+            _ => Err(AccountDidNotDeserialize.into()),
+        }
+    }
+
+    /// Returns the vote account's authorized voters, keyed by the epoch each takes effect.
+    /// Empty for versions before V4: the vote program rewrites an account as V4 whenever its
+    /// identity or voter changes, so an account mid-rotation is always V4.
+    pub fn deserialize_authorized_voters(
+        account_info: &AccountInfo,
+    ) -> Result<BTreeMap<u64, Pubkey>> {
+        Self::deserialize_node_pubkey(account_info)?; // checks the vote program owns the account
+
+        match deserialize(&account_info.data.borrow()) {
+            Ok(VoteStateVersions::V4(vote_state)) => Ok(vote_state.authorized_voters),
+            Ok(_) => Ok(BTreeMap::new()),
+            Err(_) => Err(AccountDidNotDeserialize.into()),
+        }
+    }
+}
+
+/// solana-vote-interface's `VoteStateVersions`. Each variant is truncated after the last field
+/// read from it; bincode ignores the remaining bytes.
+#[derive(Deserialize)]
+enum VoteStateVersions {
+    Uninitialized,
+    V1_14_11(VoteStateHeader),
+    V3(VoteStateHeader),
+    V4(VoteStateV4),
+}
+
+/// The leading fields shared by V1_14_11, V3 and V4.
+#[allow(dead_code)]
+#[derive(Deserialize)]
+struct VoteStateHeader {
+    node_pubkey: Pubkey,
+    authorized_withdrawer: Pubkey,
+}
+
+#[allow(dead_code)] // fields before `authorized_voters` are read only to skip them
+#[derive(Deserialize)]
+struct VoteStateV4 {
+    node_pubkey: Pubkey,
+    authorized_withdrawer: Pubkey,
+    inflation_rewards_collector: Pubkey,
+    block_revenue_collector: Pubkey,
+    inflation_rewards_commission_bps: u16,
+    block_revenue_commission_bps: u16,
+    pending_delegator_rewards: u64,
+    bls_pubkey_compressed: Option<([u8; 32], [u8; 16])>, // [u8; 48]
+    votes: Vec<(u8, u64, u32)>, // LandedVote { latency, lockout: { slot, confirmation_count } }
+    root_slot: Option<u64>,
+    authorized_voters: BTreeMap<u64, Pubkey>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use super::*;
+
+    /// A V4 vote account mid identity rotation, serialized by solana-vote-interface 7.3.0:
+    /// node = new identity, authorized voters {700: old, 702: new}.
+    const ROTATION: &[u8] = include_bytes!("../tests/fixtures/vote-account-rotation.bin");
+
+    fn voters(data: &[u8], owner: &Pubkey) -> Result<BTreeMap<u64, Pubkey>> {
+        let (key, mut lamports, mut data) = (Pubkey::new_unique(), 1, data.to_vec());
+        let account = AccountInfo::new(&key, false, false, &mut lamports, &mut data, owner, false);
+        VoteState::deserialize_authorized_voters(&account)
+    }
+
+    #[test]
+    fn test_deserialize_authorized_voters() {
+        let vote_program = Pubkey::from(solana_sdk_ids::vote::id().to_bytes());
+        let old = Pubkey::from_str("AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9").unwrap();
+        let new = Pubkey::from_str("9hSR6S7WPtxmTojgo6GG3k4yDPecgJY292j7xrsUGWBu").unwrap();
+        assert_eq!(
+            voters(ROTATION, &vote_program).unwrap(),
+            BTreeMap::from([(700, old), (702, new)])
+        );
+
+        let mut v3 = ROTATION.to_vec();
+        v3[..4].copy_from_slice(&2u32.to_le_bytes());
+        assert!(voters(&v3, &vote_program).unwrap().is_empty());
+
+        assert!(voters(ROTATION, &Pubkey::new_unique()).is_err());
+    }
+
+    #[test]
+    fn test_deserialize_authorized_withdrawer() {
+        let vote_program = Pubkey::from(solana_sdk_ids::vote::id().to_bytes());
+        let withdrawer = |data: &[u8], owner: &Pubkey| {
+            let (key, mut lamports, mut data) = (Pubkey::new_unique(), 1, data.to_vec());
+            let account =
+                AccountInfo::new(&key, false, false, &mut lamports, &mut data, owner, false);
+            VoteState::deserialize_authorized_withdrawer(&account)
+        };
+
+        let expected = Pubkey::from_str("CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8").unwrap();
+        assert_eq!(withdrawer(ROTATION, &vote_program).unwrap(), expected);
+
+        // V1_14_11 and V3 place the withdrawer at the same offset.
+        for tag in [1u32, 2] {
+            let mut data = ROTATION.to_vec();
+            data[..4].copy_from_slice(&tag.to_le_bytes());
+            assert_eq!(withdrawer(&data, &vote_program).unwrap(), expected);
+        }
+
+        // An uninitialized account has no withdrawer to read.
+        let mut uninitialized = ROTATION.to_vec();
+        uninitialized[..4].copy_from_slice(&0u32.to_le_bytes());
+        assert!(withdrawer(&uninitialized, &vote_program).is_err());
+
+        assert!(withdrawer(&ROTATION[..67], &vote_program).is_err());
+        assert!(withdrawer(ROTATION, &Pubkey::new_unique()).is_err());
     }
 }
