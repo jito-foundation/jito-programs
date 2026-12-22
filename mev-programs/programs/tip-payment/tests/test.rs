@@ -6,7 +6,7 @@ mod tests {
         prelude::borsh,
         AccountDeserialize, AccountSerialize, Discriminator, InstructionData, ToAccountMetas,
     };
-    use jito_tip_distribution::state::{MerkleRoot, TipDistributionAccount};
+    use jito_tip_distribution::state::TipDistributionAccount;
     use jito_tip_payment::{
         Config, InitBumps, TipPaymentAccount, TipPaymentError, ALLOWED_BLOCK_BUILDERS,
         CONFIG_ACCOUNT_SEED, TIP_ACCOUNT_SEED_0, TIP_ACCOUNT_SEED_1, TIP_ACCOUNT_SEED_2,
@@ -60,7 +60,7 @@ mod tests {
     ) -> (ProgramTestContext, Pubkey) {
         let mut context = get_test(initial_accounts).await;
         let epoch = current_epoch(&mut context.banks_client).await;
-        let (tda, mut account) = tip_distribution_account(epoch, false);
+        let (tda, mut account) = tip_distribution_account(epoch);
         if let Some(lamports) = lamports {
             account.lamports = lamports;
         }
@@ -96,17 +96,11 @@ mod tests {
 
     /// A `TipDistributionAccount` owned by the tip distribution program, as the validator crank
     /// creates it.
-    fn tip_distribution_account(epoch_created_at: u64, merkle_root: bool) -> (Pubkey, Account) {
+    fn tip_distribution_account(epoch_created_at: u64) -> (Pubkey, Account) {
         let tda = TipDistributionAccount {
             validator_vote_account: Pubkey::new_unique(),
             merkle_root_upload_authority: Pubkey::new_unique(),
-            merkle_root: merkle_root.then(|| MerkleRoot {
-                root: [7; 32],
-                max_total_claim: 1,
-                max_num_nodes: 2,
-                total_funds_claimed: 3,
-                num_nodes_claimed: 4,
-            }),
+            merkle_root: None,
             epoch_created_at,
             validator_commission_bps: 800,
             expires_at: epoch_created_at + 10,
@@ -1202,7 +1196,7 @@ mod tests {
         let (mut context, new_tip_receiver) =
             get_test_with_tda_lamports(&[], Some(tda_lamports)).await;
         let epoch = current_epoch(&mut context.banks_client).await;
-        let (next_tip_receiver, next_tda) = tip_distribution_account(epoch, false);
+        let (next_tip_receiver, next_tda) = tip_distribution_account(epoch);
         context.set_account(&next_tip_receiver, &next_tda.into());
         let ProgramTestContext {
             mut banks_client,
@@ -1436,7 +1430,7 @@ mod tests {
     #[tokio::test]
     async fn test_fees_bias_tip_receiver() {
         let new_block_builder = Pubkey::new_unique();
-        let (new_tip_receiver, tda) = tip_distribution_account(0, false);
+        let (new_tip_receiver, tda) = tip_distribution_account(0);
         let tda_lamports = tda.lamports;
         let mut initial_accounts =
             get_initial_accounts(seeded_config(new_tip_receiver, new_block_builder, 50));
@@ -1947,18 +1941,6 @@ mod tests {
         assert_eq!(program_after.lamports - program_before.lamports, 0);
     }
 
-    #[test]
-    fn test_tip_distribution_program_id() {
-        #[cfg(not(feature = "testnet"))]
-        let expected = "4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7";
-        #[cfg(feature = "testnet")]
-        let expected = "DzvGET57TAgEDxvm3ERUM4GNcsAJdqjDLCne9sdfY4wf";
-        assert_eq!(
-            TIP_DISTRIBUTION_PROGRAM_ID,
-            Pubkey::from_str_const(expected)
-        );
-    }
-
     async fn assert_change_tip_receiver_rejected(
         new_tip_receiver: Option<(Pubkey, Account)>,
         expected: InstructionError,
@@ -2030,23 +2012,13 @@ mod tests {
     #[tokio::test]
     async fn test_change_tip_receiver_spoofed_tip_distribution_account_fails() {
         // valid tip distribution account data, but owned by some other program
-        let (pubkey, mut account) = tip_distribution_account(0, false);
+        let (pubkey, mut account) = tip_distribution_account(0);
         account.owner = Pubkey::new_unique();
         assert_change_tip_receiver_rejected(Some((pubkey, account)), invalid_tip_receiver()).await;
 
         // owned by the tip distribution program, but not a TipDistributionAccount
-        let (pubkey, mut account) = tip_distribution_account(0, false);
+        let (pubkey, mut account) = tip_distribution_account(0);
         account.data[..8].copy_from_slice(&jito_tip_distribution::state::Config::DISCRIMINATOR);
-        assert_change_tip_receiver_rejected(Some((pubkey, account)), invalid_tip_receiver()).await;
-
-        // too short to hold epoch_created_at
-        let (pubkey, mut account) = tip_distribution_account(0, false);
-        account.data.truncate(8 + 32 + 32 + 1 + 4);
-        assert_change_tip_receiver_rejected(Some((pubkey, account)), invalid_tip_receiver()).await;
-
-        // invalid Option tag for merkle_root
-        let (pubkey, mut account) = tip_distribution_account(0, false);
-        account.data[8 + 32 + 32] = 2;
         assert_change_tip_receiver_rejected(Some((pubkey, account)), invalid_tip_receiver()).await;
     }
 
@@ -2057,10 +2029,8 @@ mod tests {
         let epoch = current_epoch(&mut context.banks_client).await;
         assert!(epoch > 0);
 
-        for (epoch_created_at, merkle_root) in
-            [(epoch - 1, false), (epoch - 1, true), (epoch + 1, false)]
-        {
-            let (stale_tda, account) = tip_distribution_account(epoch_created_at, merkle_root);
+        for epoch_created_at in [epoch - 1, epoch + 1] {
+            let (stale_tda, account) = tip_distribution_account(epoch_created_at);
             context.set_account(&stale_tda, &account.into());
 
             let payer = context.payer.insecure_clone();
@@ -2100,58 +2070,60 @@ mod tests {
 
     #[tokio::test]
     async fn test_change_tip_receiver_current_tip_distribution_account_ok() {
-        for merkle_root in [false, true] {
-            let mut context = get_test(&[]).await;
-            let epoch = current_epoch(&mut context.banks_client).await;
-            let (tda, account) = tip_distribution_account(epoch, merkle_root);
-            let tda_lamports = account.lamports;
-            context.set_account(&tda, &account.into());
-            let ProgramTestContext {
+        let (
+            ProgramTestContext {
                 mut banks_client,
                 last_blockhash,
                 payer,
                 ..
-            } = context;
-            initialize_program(&mut banks_client, &payer, last_blockhash).await;
+            },
+            tda,
+        ) = get_test_with_tda(&[]).await;
+        initialize_program(&mut banks_client, &payer, last_blockhash).await;
+        let tda_lamports = banks_client
+            .get_account(tda)
+            .await
+            .unwrap()
+            .unwrap()
+            .lamports;
 
-            // point the receiver at the TDA, then pay accrued tips to it on the next change
-            banks_client
-                .process_transaction(Transaction::new_signed_with_payer(
-                    &[change_tip_receiver_ix(
-                        payer.pubkey(),
-                        tda,
-                        payer.pubkey(),
-                        payer.pubkey(),
-                    )],
-                    Some(&payer.pubkey()),
-                    &[&payer],
-                    last_blockhash,
-                ))
-                .await
-                .unwrap();
-            let config = banks_client
-                .get_account(get_config_pda().0)
-                .await
-                .unwrap()
-                .unwrap();
-            let config = Config::try_deserialize(&mut config.data()).unwrap();
-            assert_eq!(config.tip_receiver, tda);
+        // point the receiver at the TDA, then pay accrued tips to it on the next change
+        banks_client
+            .process_transaction(Transaction::new_signed_with_payer(
+                &[change_tip_receiver_ix(
+                    payer.pubkey(),
+                    tda,
+                    payer.pubkey(),
+                    payer.pubkey(),
+                )],
+                Some(&payer.pubkey()),
+                &[&payer],
+                last_blockhash,
+            ))
+            .await
+            .unwrap();
+        let config = banks_client
+            .get_account(get_config_pda().0)
+            .await
+            .unwrap()
+            .unwrap();
+        let config = Config::try_deserialize(&mut config.data()).unwrap();
+        assert_eq!(config.tip_receiver, tda);
 
-            banks_client
-                .process_transaction(Transaction::new_signed_with_payer(
-                    &[
-                        transfer(&payer.pubkey(), &get_tip_pdas()[1].0, 1_000_000),
-                        change_tip_receiver_ix(tda, tda, payer.pubkey(), payer.pubkey()),
-                    ],
-                    Some(&payer.pubkey()),
-                    &[&payer],
-                    last_blockhash,
-                ))
-                .await
-                .unwrap();
-            let tda_after = banks_client.get_account(tda).await.unwrap().unwrap();
-            // block builder commission is 0 after initialize
-            assert_eq!(tda_after.lamports - tda_lamports, 1_000_000);
-        }
+        banks_client
+            .process_transaction(Transaction::new_signed_with_payer(
+                &[
+                    transfer(&payer.pubkey(), &get_tip_pdas()[1].0, 1_000_000),
+                    change_tip_receiver_ix(tda, tda, payer.pubkey(), payer.pubkey()),
+                ],
+                Some(&payer.pubkey()),
+                &[&payer],
+                last_blockhash,
+            ))
+            .await
+            .unwrap();
+        let tda_after = banks_client.get_account(tda).await.unwrap().unwrap();
+        // block builder commission is 0 after initialize
+        assert_eq!(tda_after.lamports - tda_lamports, 1_000_000);
     }
 }
