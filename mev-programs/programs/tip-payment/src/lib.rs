@@ -3,6 +3,7 @@
 use std::result;
 
 use anchor_lang::{prelude::*, Discriminator};
+use jito_tip_distribution::state::TipDistributionAccount;
 use solana_sdk_ids::{
     bpf_loader, bpf_loader_deprecated, bpf_loader_upgradeable, config, loader_v4, native_loader,
     secp256r1_program, sysvar,
@@ -67,9 +68,6 @@ pub const TIP_DISTRIBUTION_PROGRAM_ID: Pubkey =
 #[cfg(feature = "testnet")]
 pub const TIP_DISTRIBUTION_PROGRAM_ID: Pubkey =
     pubkey!("DzvGET57TAgEDxvm3ERUM4GNcsAJdqjDLCne9sdfY4wf");
-
-/// Anchor discriminator of `jito_tip_distribution::state::TipDistributionAccount`
-pub const TIP_DISTRIBUTION_ACCOUNT_DISCRIMINATOR: [u8; 8] = [85, 64, 113, 198, 234, 94, 120, 123];
 
 pub const HEADER: usize = 8;
 
@@ -179,14 +177,22 @@ pub mod jito_tip_payment {
     /// Validator should invoke this instruction before executing any transactions that contain tips.
     /// Validator should also ensure it calls it if there's a fork detected.
     pub fn change_tip_receiver(ctx: Context<ChangeTipReceiver>) -> Result<()> {
-        if is_program(&ctx.accounts.new_tip_receiver)
-            || is_sysvar(&ctx.accounts.new_tip_receiver)
-            || is_config(&ctx.accounts.new_tip_receiver)
-        {
+        let new_tip_receiver = &ctx.accounts.new_tip_receiver;
+        if *new_tip_receiver.owner != TIP_DISTRIBUTION_PROGRAM_ID {
+            msg!("new_tip_receiver is not owned by the tip distribution program");
             return Err(TipPaymentError::InvalidTipReceiver.into());
         }
 
-        validate_tip_distribution_account(&ctx.accounts.new_tip_receiver, Clock::get()?.epoch)?;
+        let tip_distribution_account =
+            TipDistributionAccount::try_deserialize(&mut &new_tip_receiver.try_borrow_data()?[..])
+                .map_err(|_| {
+                    msg!("new_tip_receiver is not a tip distribution account");
+                    TipPaymentError::InvalidTipReceiver
+                })?;
+        if tip_distribution_account.epoch_created_at != Clock::get()?.epoch {
+            msg!("new_tip_receiver was not created for the current epoch");
+            return Err(TipPaymentError::InvalidTipReceiver.into());
+        }
 
         let rent = Rent::get()?;
         let tip_accounts = ctx.accounts.get_tip_accounts();
@@ -272,45 +278,6 @@ fn is_sysvar(account: &AccountInfo) -> bool {
 #[inline(always)]
 fn is_config(account: &AccountInfo) -> bool {
     *account.owner == config::id()
-}
-
-/// Ensures `account` is a `TipDistributionAccount` created for `current_epoch`
-fn validate_tip_distribution_account(account: &AccountInfo, current_epoch: u64) -> Result<()> {
-    if *account.owner != TIP_DISTRIBUTION_PROGRAM_ID {
-        msg!("new_tip_receiver is not owned by the tip distribution program");
-        return Err(TipPaymentError::InvalidTipReceiver.into());
-    }
-
-    let data = account.try_borrow_data()?;
-    match tip_distribution_account_epoch(&data) {
-        Some(epoch) if epoch.eq(&current_epoch) => Ok(()),
-        Some(_) => {
-            msg!("new_tip_receiver was not created for the current epoch");
-            Err(TipPaymentError::InvalidTipReceiver.into())
-        }
-        None => {
-            msg!("new_tip_receiver is not a tip distribution account");
-            Err(TipPaymentError::InvalidTipReceiver.into())
-        }
-    }
-}
-
-/// Returns `epoch_created_at` from serialized `TipDistributionAccount` data, or `None` if the data
-/// is not a `TipDistributionAccount`
-fn tip_distribution_account_epoch(data: &[u8]) -> Option<u64> {
-    const MERKLE_ROOT_OFFSET: usize = 8 + 32 + 32;
-    const MERKLE_ROOT_SIZE: usize = 32 + 8 * 4;
-
-    if data.get(..8)? != TIP_DISTRIBUTION_ACCOUNT_DISCRIMINATOR {
-        return None;
-    }
-    let epoch_offset = match *data.get(MERKLE_ROOT_OFFSET)? {
-        0 => MERKLE_ROOT_OFFSET + 1,
-        1 => MERKLE_ROOT_OFFSET + 1 + MERKLE_ROOT_SIZE,
-        _ => return None,
-    };
-    let epoch = data.get(epoch_offset..epoch_offset.checked_add(8)?)?;
-    Some(u64::from_le_bytes(epoch.try_into().ok()?))
 }
 
 /// Assumptions:

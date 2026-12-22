@@ -11,7 +11,7 @@ mod tests {
         Config, InitBumps, TipPaymentAccount, TipPaymentError, ALLOWED_BLOCK_BUILDERS,
         CONFIG_ACCOUNT_SEED, TIP_ACCOUNT_SEED_0, TIP_ACCOUNT_SEED_1, TIP_ACCOUNT_SEED_2,
         TIP_ACCOUNT_SEED_3, TIP_ACCOUNT_SEED_4, TIP_ACCOUNT_SEED_5, TIP_ACCOUNT_SEED_6,
-        TIP_ACCOUNT_SEED_7, TIP_DISTRIBUTION_ACCOUNT_DISCRIMINATOR, TIP_DISTRIBUTION_PROGRAM_ID,
+        TIP_ACCOUNT_SEED_7, TIP_DISTRIBUTION_PROGRAM_ID,
     };
     use solana_commitment_config::CommitmentLevel;
     use solana_program_test::{BanksClient, ProgramTest, ProgramTestContext};
@@ -1948,11 +1948,7 @@ mod tests {
     }
 
     #[test]
-    fn test_tip_distribution_constants_match_tip_distribution_program() {
-        assert_eq!(
-            TIP_DISTRIBUTION_ACCOUNT_DISCRIMINATOR,
-            TipDistributionAccount::DISCRIMINATOR
-        );
+    fn test_tip_distribution_program_id() {
         #[cfg(not(feature = "testnet"))]
         let expected = "4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7";
         #[cfg(feature = "testnet")]
