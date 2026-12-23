@@ -3,6 +3,7 @@
 use std::result;
 
 use anchor_lang::{prelude::*, Discriminator};
+use jito_tip_distribution::state::TipDistributionAccount;
 use solana_sdk_ids::{
     bpf_loader, bpf_loader_deprecated, bpf_loader_upgradeable, config, loader_v4, native_loader,
     secp256r1_program, sysvar,
@@ -58,6 +59,15 @@ pub const ALLOWED_BLOCK_BUILDERS: &[(Pubkey, u64)] = &[
     // Jito testnet block engine
     (pubkey!("FJJycCDD55ZJ79nrYnhR8S89bbNdawUAoCzhUQZoApVk"), 3),
 ];
+
+/// Program that owns the `TipDistributionAccount`s validators register as tip receivers.
+#[cfg(not(feature = "testnet"))]
+pub const TIP_DISTRIBUTION_PROGRAM_ID: Pubkey =
+    pubkey!("4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7");
+
+#[cfg(feature = "testnet")]
+pub const TIP_DISTRIBUTION_PROGRAM_ID: Pubkey =
+    pubkey!("DzvGET57TAgEDxvm3ERUM4GNcsAJdqjDLCne9sdfY4wf");
 
 pub const HEADER: usize = 8;
 
@@ -167,10 +177,23 @@ pub mod jito_tip_payment {
     /// Validator should invoke this instruction before executing any transactions that contain tips.
     /// Validator should also ensure it calls it if there's a fork detected.
     pub fn change_tip_receiver(ctx: Context<ChangeTipReceiver>) -> Result<()> {
-        if is_program(&ctx.accounts.new_tip_receiver)
-            || is_sysvar(&ctx.accounts.new_tip_receiver)
-            || is_config(&ctx.accounts.new_tip_receiver)
+        let new_tip_receiver = &ctx.accounts.new_tip_receiver;
+        if new_tip_receiver.owner.ne(&TIP_DISTRIBUTION_PROGRAM_ID) {
+            msg!("new_tip_receiver is not owned by the tip distribution program");
+            return Err(TipPaymentError::InvalidTipReceiver.into());
+        }
+
+        let tip_distribution_account =
+            TipDistributionAccount::try_deserialize(&mut &new_tip_receiver.try_borrow_data()?[..])
+                .map_err(|_| {
+                    msg!("new_tip_receiver is not a tip distribution account");
+                    TipPaymentError::InvalidTipReceiver
+                })?;
+        if tip_distribution_account
+            .epoch_created_at
+            .ne(&Clock::get()?.epoch)
         {
+            msg!("new_tip_receiver was not created for the current epoch");
             return Err(TipPaymentError::InvalidTipReceiver.into());
         }
 
@@ -531,7 +554,7 @@ pub struct ChangeTipReceiver<'info> {
     #[account(mut, constraint = old_tip_receiver.key() == config.tip_receiver)]
     pub old_tip_receiver: UncheckedAccount<'info>,
 
-    /// CHECK: any new, writable account is allowed as a tip receiver.
+    /// CHECK: must be a TipDistributionAccount for the current epoch; checked in change_tip_receiver
     #[account(mut)]
     pub new_tip_receiver: UncheckedAccount<'info>,
 
