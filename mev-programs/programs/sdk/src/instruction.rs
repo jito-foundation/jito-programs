@@ -105,6 +105,138 @@ pub fn initialize_tip_distribution_account_ix(
     }
 }
 
+pub struct InitializeValidatorPayoutConfigArgs;
+
+pub struct InitializeValidatorPayoutConfigAccounts {
+    pub config: Pubkey,
+    pub validator_payout_config: Pubkey,
+    pub source_tip_distribution_account: Pubkey,
+    pub payer: Pubkey,
+    pub system_program: Pubkey,
+}
+
+pub fn initialize_validator_payout_config_ix(
+    program_id: Pubkey,
+    _args: InitializeValidatorPayoutConfigArgs,
+    accounts: InitializeValidatorPayoutConfigAccounts,
+) -> Instruction {
+    let InitializeValidatorPayoutConfigAccounts {
+        config,
+        validator_payout_config,
+        source_tip_distribution_account,
+        payer,
+        system_program,
+    } = accounts;
+
+    Instruction {
+        program_id,
+        data: jito_tip_distribution::instruction::InitializeValidatorPayoutConfig {}.data(),
+        accounts: jito_tip_distribution::accounts::InitializeValidatorPayoutConfig {
+            config,
+            validator_payout_config,
+            source_tip_distribution_account,
+            payer,
+            system_program,
+        }
+        .to_account_metas(None),
+    }
+}
+
+pub struct InitializeValidatorPayoutConfigWithWithdrawerArgs {
+    pub merkle_root_upload_authority: Pubkey,
+    pub validator_commission_bps: u16,
+}
+
+pub struct InitializeValidatorPayoutConfigWithWithdrawerAccounts {
+    pub config: Pubkey,
+    pub validator_payout_config: Pubkey,
+    pub validator_vote_account: Pubkey,
+    pub authorized_withdrawer: Pubkey,
+    pub system_program: Pubkey,
+}
+
+pub fn initialize_validator_payout_config_with_withdrawer_ix(
+    program_id: Pubkey,
+    args: InitializeValidatorPayoutConfigWithWithdrawerArgs,
+    accounts: InitializeValidatorPayoutConfigWithWithdrawerAccounts,
+) -> Instruction {
+    let InitializeValidatorPayoutConfigWithWithdrawerArgs {
+        merkle_root_upload_authority,
+        validator_commission_bps,
+    } = args;
+
+    let InitializeValidatorPayoutConfigWithWithdrawerAccounts {
+        config,
+        validator_payout_config,
+        validator_vote_account,
+        authorized_withdrawer,
+        system_program,
+    } = accounts;
+
+    Instruction {
+        program_id,
+        data: jito_tip_distribution::instruction::InitializeValidatorPayoutConfigWithWithdrawer {
+            merkle_root_upload_authority,
+            validator_commission_bps,
+        }
+        .data(),
+        accounts: jito_tip_distribution::accounts::InitializeValidatorPayoutConfigWithWithdrawer {
+            config,
+            validator_payout_config,
+            validator_vote_account,
+            authorized_withdrawer,
+            system_program,
+        }
+        .to_account_metas(None),
+    }
+}
+
+pub struct UpdateValidatorPayoutConfigArgs {
+    pub merkle_root_upload_authority: Pubkey,
+    pub validator_commission_bps: u16,
+}
+
+pub struct UpdateValidatorPayoutConfigAccounts {
+    pub config: Pubkey,
+    pub validator_payout_config: Pubkey,
+    pub validator_vote_account: Pubkey,
+    pub authorized_withdrawer: Pubkey,
+}
+
+pub fn update_validator_payout_config_ix(
+    program_id: Pubkey,
+    args: UpdateValidatorPayoutConfigArgs,
+    accounts: UpdateValidatorPayoutConfigAccounts,
+) -> Instruction {
+    let UpdateValidatorPayoutConfigArgs {
+        merkle_root_upload_authority,
+        validator_commission_bps,
+    } = args;
+
+    let UpdateValidatorPayoutConfigAccounts {
+        config,
+        validator_payout_config,
+        validator_vote_account,
+        authorized_withdrawer,
+    } = accounts;
+
+    Instruction {
+        program_id,
+        data: jito_tip_distribution::instruction::UpdateValidatorPayoutConfig {
+            merkle_root_upload_authority,
+            validator_commission_bps,
+        }
+        .data(),
+        accounts: jito_tip_distribution::accounts::UpdateValidatorPayoutConfig {
+            config,
+            validator_payout_config,
+            validator_vote_account,
+            authorized_withdrawer,
+        }
+        .to_account_metas(None),
+    }
+}
+
 pub struct CloseClaimStatusArgs;
 pub struct CloseClaimStatusAccounts {
     pub config: Pubkey,
