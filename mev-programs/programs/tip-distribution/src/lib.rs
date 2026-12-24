@@ -64,26 +64,37 @@ pub mod jito_tip_distribution {
     }
 
     /// Initialize a new [TipDistributionAccount] associated with the given validator vote key
-    /// and current epoch.
+    /// and current epoch. Payout terms are copied from the validator's [ValidatorPayoutConfig];
+    /// the `merkle_root_upload_authority` and `validator_commission_bps` args are ignored and
+    /// only kept so the instruction data layout stays compatible with existing clients.
     pub fn initialize_tip_distribution_account(
         ctx: Context<InitializeTipDistributionAccount>,
         merkle_root_upload_authority: Pubkey,
         validator_commission_bps: u16,
         bump: u8,
     ) -> Result<()> {
-        let _ = bump;
+        let _ = (merkle_root_upload_authority, validator_commission_bps, bump);
+
+        let payout_config = &ctx.accounts.validator_payout_config;
+        let merkle_root_upload_authority = payout_config.merkle_root_upload_authority;
+        let validator_commission_bps = payout_config.validator_commission_bps;
 
         if validator_commission_bps > ctx.accounts.config.max_validator_commission_bps {
             return Err(MaxValidatorCommissionFeeBpsExceeded.into());
         }
 
-        let validator_vote_account_node_pubkey =
-            VoteState::deserialize_node_pubkey(&ctx.accounts.validator_vote_account)?;
-        if validator_vote_account_node_pubkey != *ctx.accounts.signer.key {
-            return Err(Unauthorized.into());
-        }
-
         let current_epoch = Clock::get()?.epoch;
+        let vote_account = &ctx.accounts.validator_vote_account;
+        let signer = ctx.accounts.signer.key;
+        if VoteState::deserialize_node_pubkey(vote_account)? != *signer {
+            let voters = VoteState::deserialize_authorized_voters(vote_account)?;
+            let voter_for = |epoch| voters.range(..=epoch).next_back().map(|(_, voter)| voter);
+            if voter_for(current_epoch) != Some(signer)
+                && voter_for(current_epoch.saturating_sub(1)) != Some(signer)
+            {
+                return Err(Unauthorized.into());
+            }
+        }
 
         let distribution_acc = &mut ctx.accounts.tip_distribution_account;
         distribution_acc.validator_vote_account = ctx.accounts.validator_vote_account.key();
@@ -569,6 +580,17 @@ pub struct InitializeTipDistributionAccount<'info> {
     pub signer: Signer<'info>,
 
     pub system_program: Program<'info, System>,
+
+    /// Supplies this account's payout terms. Seeded by the vote account, so another
+    /// validator's config cannot be substituted.
+    #[account(
+        seeds = [
+            ValidatorPayoutConfig::SEED,
+            validator_vote_account.key().as_ref(),
+        ],
+        bump = validator_payout_config.bump,
+    )]
+    pub validator_payout_config: Account<'info, ValidatorPayoutConfig>,
 }
 
 #[derive(Accounts)]

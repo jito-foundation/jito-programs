@@ -1,4 +1,4 @@
-use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
+use anchor_lang::{AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas};
 use jito_tip_distribution::state::{Config, TipDistributionAccount, ValidatorPayoutConfig};
 use solana_program_test::{ProgramTest, ProgramTestContext};
 use solana_sdk::{
@@ -147,30 +147,32 @@ async fn setup() -> (ProgramTestContext, Pubkey, Keypair, Pubkey, Keypair) {
     .await
     .unwrap();
 
+    // A legacy TDA, created before payout configs existed. It is planted rather than created
+    // through the program, which now requires the very config it is used to bootstrap.
     let (tda, tda_bump) = tda_pda(&vote, EPOCH);
-    send(
-        &mut ctx,
-        Instruction {
-            program_id: PROGRAM_ID,
-            accounts: jito_tip_distribution::accounts::InitializeTipDistributionAccount {
-                config,
-                tip_distribution_account: tda,
-                validator_vote_account: vote,
-                signer: node.pubkey(),
-                system_program: system_program::id(),
-            }
-            .to_account_metas(None),
-            data: jito_tip_distribution::instruction::InitializeTipDistributionAccount {
-                merkle_root_upload_authority: upload_authority,
-                validator_commission_bps: COMMISSION_BPS,
-                bump: tda_bump,
-            }
-            .data(),
-        },
-        &node,
-    )
-    .await
+    let mut tda_data = Vec::with_capacity(TipDistributionAccount::SIZE);
+    TipDistributionAccount {
+        validator_vote_account: vote,
+        merkle_root_upload_authority: upload_authority,
+        merkle_root: None,
+        epoch_created_at: EPOCH,
+        validator_commission_bps: COMMISSION_BPS,
+        expires_at: EPOCH.saturating_add(10),
+        bump: tda_bump,
+    }
+    .try_serialize(&mut tda_data)
     .unwrap();
+    tda_data.resize(TipDistributionAccount::SIZE, 0);
+    ctx.set_account(
+        &tda,
+        &Account {
+            lamports: 1_000_000_000,
+            data: tda_data,
+            owner: PROGRAM_ID,
+            ..Account::default()
+        }
+        .into(),
+    );
 
     send(
         &mut ctx,

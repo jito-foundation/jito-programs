@@ -3108,7 +3108,7 @@ dependencies = [
 
 [[package]]
 name = "jito-priority-fee-distribution"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "anchor-lang",
  "jito-programs-vote-state",
@@ -3118,7 +3118,7 @@ dependencies = [
 
 [[package]]
 name = "jito-priority-fee-distribution-sdk"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "anchor-lang",
  "jito-priority-fee-distribution",
@@ -3126,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "jito-programs-vote-state"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "anchor-lang",
  "bincode",
@@ -3137,7 +3137,7 @@ dependencies = [
 
 [[package]]
 name = "jito-tip-distribution"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "anchor-lang",
  "jito-programs-vote-state",
@@ -3151,7 +3151,7 @@ dependencies = [
 
 [[package]]
 name = "jito-tip-distribution-sdk"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "anchor-lang",
  "jito-tip-distribution",
@@ -3159,7 +3159,7 @@ dependencies = [
 
 [[package]]
 name = "jito-tip-payment"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "agave-feature-set",
  "agave-reserved-account-keys",
@@ -3984,7 +3984,7 @@ dependencies = [
 
 [[package]]
 name = "priority-fee-distribution-cli"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "anchor-lang",
  "anyhow",
@@ -8752,7 +8752,7 @@ checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
 name = "tip-distribution-cli"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "anchor-lang",
  "anyhow",
@@ -8766,7 +8766,7 @@ dependencies = [
 
 [[package]]
 name = "tip-payment-cli"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "anchor-lang",
  "anyhow",

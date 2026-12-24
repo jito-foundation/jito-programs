@@ -2,7 +2,7 @@
   "address": "4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7",
   "metadata": {
     "name": "jito_tip_distribution",
-    "version": "0.1.10",
+    "version": "0.2.0",
     "spec": "0.1.0",
     "description": "Tip distribution program, responsible for distributing funds to entitled parties.",
     "repository": "https://github.com/jito-foundation/jito-programs"
@@ -267,7 +267,9 @@
       "name": "initialize_tip_distribution_account",
       "docs": [
         "Initialize a new [TipDistributionAccount] associated with the given validator vote key",
-        "and current epoch."
+        "and current epoch. Payout terms are copied from the validator's [ValidatorPayoutConfig];",
+        "the `merkle_root_upload_authority` and `validator_commission_bps` args are ignored and",
+        "only kept so the instruction data layout stays compatible with existing clients."
       ],
       "discriminator": [
         120,
@@ -303,6 +305,13 @@
         },
         {
           "name": "system_program"
+        },
+        {
+          "name": "validator_payout_config",
+          "docs": [
+            "Supplies this account's payout terms. Seeded by the vote account, so another",
+            "validator's config cannot be substituted."
+          ]
         }
       ],
       "args": [
